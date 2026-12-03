@@ -1,0 +1,36 @@
+# Gaze Predictor (ranked-set objective over the Adapted Reader). Replace paths with a built FIT/DEV split.
+manifest: data/predictor/fit/manifest.json
+labels: data/predictor/fit/labels.jsonl
+candidates: data/predictor/fit/candidates.jsonl
+dev_manifest: data/predictor/dev/manifest.json
+dev_labels: data/predictor/dev/labels.jsonl
+dev_candidates: data/predictor/dev/candidates.jsonl
+weights: weights/Qwen3-VL-8B-Instruct
+vision_lora: runs/reader/vision_lora.pt
+sources: [llava_video, motionbench_caption, perception_test, nextqa]
+seed: 47
+steps: 10000
+batch_videos: 16
+sensor: {pixels: 16384, alpha: 0.43, radius: 0.1}
+initial_read: centre_warp
+window_sampling: cycle
+decode_threads: 4
+nominal_dt: 0.6
+episode_frames: 16
+pair_teacher_forcing: 0.5
+pair_teacher_forcing_final: 0.0
+pair_teacher_forcing_decay_steps: 5000
+hflip: 0.5
+# Zero-based post-block taps of the vision tower (chosen by a frozen-feature layer probe).
+tap_blocks: [14, 8]
+predictor_dim: 256
+candidate_objective: ranked_set
+sft_routing_target: cell
+rollout_mode: greedy
+eval_at_start: true
+eval_every: 1000
+save_every: 250
+keep_checkpoints: 2
+retain_steps: [2500, 5000, 7500, 10000]
+wandb_project: ocula-predictor
+wandb_group: predictor_ranked_set_s47

@@ -1,0 +1,54 @@
+{
+  "protocol": "ocula_ranked_gaze",
+  "observation_type": "full_frame_history_with_uniform_budget_reference",
+  "current_time_seconds": 12.0,
+  "planned_horizon_seconds": 0.3,
+  "target_time_seconds": 12.3,
+  "coordinate_system": "full_source_frame_normalized_xy_top_left_origin",
+  "candidate_separation": 0.15,
+  "planned_acquisition": {
+    "mode": "single_and_pair",
+    "frames": [
+      {
+        "frame_id": 41,
+        "time_seconds": 12.3
+      },
+      {
+        "frame_id": 42,
+        "time_seconds": 12.6
+      }
+    ]
+  },
+  "frames": [
+    {
+      "frame_id": 38,
+      "time_seconds": 11.4,
+      "image_index": 0
+    },
+    {
+      "frame_id": 39,
+      "time_seconds": 11.7,
+      "image_index": 1
+    },
+    {
+      "frame_id": 40,
+      "time_seconds": 12.0,
+      "image_index": 2
+    }
+  ],
+  "coarse_reference": {
+    "role": "teacher_only_uniform_budget_reference",
+    "profile_id": "uniform_area_16384_box_v1",
+    "frame_id": 40,
+    "time_seconds": 12.0,
+    "image_index": 3,
+    "source_width": 1920,
+    "source_height": 1080,
+    "width": 170,
+    "height": 96,
+    "nominal_pixel_budget": 16384,
+    "resize": "PIL.Image.Resampling.BOX",
+    "aspect_policy": "preserve_with_integer_rounding",
+    "encoding": "png_rgb8"
+  }
+}

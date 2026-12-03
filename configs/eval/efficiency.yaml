@@ -1,0 +1,40 @@
+# The cost protocol (scripts/profile_efficiency.py, scripts/tools/efficiency_report.py): every
+# panel reads the efficiency sample on a single dedicated GPU, one panel after another.
+# The sample: 12 videos drawn per Core8 dataset (seed 20261029), one question each, 96 questions.
+sample: data/efficiency/sample_v1.json
+sample_sha256: a265279b9ce559a8407669e40ca39a96ce9f07b711b56e22aba1f5fa3e589be7
+weights: weights/Qwen3-VL-8B-Instruct
+initial_read: centre_warp
+episode_frames: 16
+rounds: 3
+warmup: 2
+# Every panel reads Uniform; the report compares each read with it on the same questions.
+anchor: pair:0.3s@256:16384
+panels:
+  # Pretrained rows of Tables 1–3: Uniform, Dense Uniform and the token-compression baselines.
+  frozen:
+    runtime: reference
+    reads:
+      - pair:0.3s@256:16384
+      - pair:0.3s@256:16384#x2
+      - pair:0.3s@256:16384#x2.pool2
+      - pair:0.3s@256:16384#x2.medoid2
+      - pair:0.3s@256:16384#x2.rand25
+      - pair:0.3s@256:16384#x2.evs25
+      - pair:0.3s@256:16384#x2.divprune25
+  # Adapted Reader on the fast runtime: Ocula (Table 3) and the extra Random control (seededrandom:47).
+  gaze:
+    runtime: fast
+    vision_lora: weights/ocula-8b/vision_lora.pt
+    predictors:
+      ocula: weights/ocula-8b/predictor.pt
+      random: seededrandom:47
+    reads:
+      - pair:0.3s@256:16384
+      - pair:0.3s@256:16384|ocula:0.43
+      - pair:0.3s@256:16384|random:0.43
+# A question's value is the median over its timed rounds; the bootstrap is set-stratified over
+# questions and every read of a panel shares its draws.
+statistics:
+  resamples: 10000
+  seed: 20261029

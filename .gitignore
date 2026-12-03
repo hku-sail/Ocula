@@ -1,0 +1,41 @@
+# Editor and machine-local state
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+*.orig
+*.rej
+.nfs*
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+
+# Local configuration and secrets
+.env
+.env.*
+
+# Large data, weights, logs and run outputs stay outside the repository
+/data/
+/results/
+outputs/
+runs/
+checkpoints/
+weights/
+datasets/
+wandb/
+*.log
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.tar.gz

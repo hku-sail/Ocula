@@ -1,0 +1,18 @@
+# The tested environment (Python 3.11, CUDA 12.8); pyproject.toml lists the minimum versions.
+--extra-index-url https://download.pytorch.org/whl/cu128
+av==17.0.1
+huggingface_hub==0.36.2
+numba==0.66.0
+numpy==2.4.4
+peft==0.20.0
+pillow==12.2.0
+PyYAML==6.0.3
+scipy==1.17.1
+pandas==3.0.3
+pyarrow==24.0.0
+torch==2.8.0+cu128
+torchvision==0.23.0+cu128
+transformers==4.57.6
+wandb==0.27.0
+pytest==9.1.1
+ruff==0.16.1

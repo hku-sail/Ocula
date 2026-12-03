@@ -1,0 +1,237 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-ci:
+    name: Hygiene, Ruff & Offline CPU Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      RAYON_NUM_THREADS: "4"
+      TOKENIZERS_PARALLELISM: "false"
+      PYTHONDONTWRITEBYTECODE: "1"
+      RECIPE_GOLDEN_RECORD: "0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Repository hygiene, brand & size budget gate
+        env:
+          OCULA_CI_PRIVATE_REGEX: ${{ vars.OCULA_CI_PRIVATE_REGEX }}
+          OCULA_CI_CODE_REGEX: ${{ vars.OCULA_CI_CODE_REGEX }}
+          OCULA_CI_ALIAS_REGEX: ${{ vars.OCULA_CI_ALIAS_REGEX }}
+        run: |
+          python -B - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          paths = ["--", ".", ":!.local", ":!AGENTS.md"]
+          tracked_local = subprocess.check_output(
+              ["git", "ls-files", "--cached", "--", ".local", "AGENTS.md"], text=True
+          ).strip()
+          if tracked_local:
+              raise SystemExit(f"local-only paths must not be tracked:\n{tracked_local}")
+
+          names = [
+              p
+              for p in subprocess.check_output(
+                  ["git", "ls-files", "-co", "--exclude-standard", "-z", *paths]
+              )
+              .decode("utf-8")
+              .split("\0")
+              if p
+          ]
+          banned_suffixes = (
+              ".pt",
+              ".pth",
+              ".ckpt",
+              ".safetensors",
+              ".bin",
+              ".tar",
+              ".tar.gz",
+              ".tgz",
+              ".zip",
+          )
+          bad = [p for p in names if p.lower().endswith(banned_suffixes)]
+
+          tag = "semantic_gaze_" + "v" + "1"
+          allowed = {
+              ("ocula/data/semantic_gaze.py", f'VERSION = "{tag}"'),
+              ("ocula/data/semantic_gaze.py", f'SOURCE = "causal_{tag}"'),
+          }
+          builtin_regex = (
+              r"/" + r"(home|userhome|Users)/[A-Za-z0-9_.-]+"
+              r"|(WANDB_API_KEY|HF_TOKEN) *= *['\"]?[A-Za-z0-9_-]{20,}"
+              r"|(^|[^A-Za-z0-9_])(hf|ghp)_[A-Za-z0-9]{24,}([^A-Za-z0-9_]|$)"
+          )
+          checks = [(["-i"], builtin_regex)]
+          if os.environ.get("OCULA_CI_PRIVATE_REGEX"):
+              checks.append((["-i"], os.environ["OCULA_CI_PRIVATE_REGEX"]))
+          if os.environ.get("OCULA_CI_CODE_REGEX"):
+              checks.append((["-i"], os.environ["OCULA_CI_CODE_REGEX"]))
+          if os.environ.get("OCULA_CI_ALIAS_REGEX"):
+              checks.append(([], os.environ["OCULA_CI_ALIAS_REGEX"]))
+
+          for extra, regex in checks:
+              flags = re.IGNORECASE if "-i" in extra else 0
+              for p in names:
+                  if re.search(regex, p, flags):
+                      bad.append(p)
+              r = subprocess.run(
+                  ["git", "grep", "--threads=4", "-I", "-n", "--untracked", *extra, "-E", regex, *paths],
+                  capture_output=True,
+                  text=True,
+              )
+              if r.returncode not in (0, 1):
+                  raise SystemExit(r.stderr)
+              for hit in r.stdout.splitlines():
+                  path, line, source = hit.split(":", 2)
+                  if (path, source.strip()) not in allowed:
+                      bad.append(f"{path}:{line}")
+
+          if bad:
+              raise SystemExit("hygiene violations:\n" + "\n".join(sorted(set(bad))))
+
+          files = [Path(p) for p in set(names) if Path(p).is_file()]
+          max_bytes = max((p.stat().st_size for p in files), default=0)
+          total_bytes = sum(p.stat().st_size for p in files)
+          if max_bytes >= 5 * 2**20 or total_bytes >= 10 * 2**20:
+              raise SystemExit(
+                  f"public file size budget exceeded: max={max_bytes} B, total={total_bytes} B"
+              )
+          media_limits = {
+              "assets/demo.mp4": 5 * 2**19,
+              "assets/teaser.gif": 3 * 2**20,
+              "assets/pipeline.gif": 3 * 2**20,
+          }
+          for path in files:
+              data = path.read_bytes()
+              if path.as_posix() in media_limits:
+                  if len(data) > media_limits[path.as_posix()]:
+                      raise SystemExit(f"demo media size budget exceeded: {path}")
+                  if path.suffix == ".mp4":
+                      valid = data[4:8] == b"ftyp" and 16 <= int.from_bytes(data[:4], "big") <= len(data)
+                  else:
+                      valid = data.startswith((b"GIF87a", b"GIF89a")) and data.endswith(b";")
+                  if not valid:
+                      raise SystemExit(f"invalid demo media signature: {path}")
+              else:
+                  try:
+                      text = data.decode("utf-8")
+                  except UnicodeDecodeError:
+                      raise SystemExit(f"undeclared binary file: {path}") from None
+                  if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", text):
+                      raise SystemExit(f"undeclared binary file: {path}")
+          print(
+              f"Hygiene OK: {len(files)} files, max={max_bytes} B, "
+              f"total={total_bytes / 2**20:.2f} MiB"
+          )
+          PY
+
+      - name: Install CPU PyTorch and package dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu \
+            torch==2.8.0 torchvision==0.23.0
+          python -m pip install -e ".[dev,data]"
+
+      - name: Cache Qwen3-VL-8B-Instruct processor files
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/qwen3-vl-8b-processor
+          key: qwen3-vl-8b-processor-0c351dd01ed87e9c1b53cbc748cba10e6187ff3b-r1
+
+      - name: Fetch and verify lightweight processor files (no model weights)
+        env:
+          PROCESSOR_DIR: ${{ runner.temp }}/qwen3-vl-8b-processor
+        run: |
+          FILES=(
+            config.json
+            generation_config.json
+            chat_template.json
+            preprocessor_config.json
+            video_preprocessor_config.json
+            tokenizer_config.json
+            tokenizer.json
+            merges.txt
+            vocab.json
+          )
+          MISSING=0
+          for f in "${FILES[@]}"; do
+            if [ ! -f "${PROCESSOR_DIR}/${f}" ]; then
+              MISSING=1
+            fi
+          done
+          if [ "${MISSING}" -eq 1 ]; then
+            hf download Qwen/Qwen3-VL-8B-Instruct "${FILES[@]}" \
+              --revision 0c351dd01ed87e9c1b53cbc748cba10e6187ff3b \
+              --local-dir "${PROCESSOR_DIR}"
+          fi
+          python -B - <<'PY'
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["PROCESSOR_DIR"])
+          expected = (
+              "config.json",
+              "generation_config.json",
+              "chat_template.json",
+              "preprocessor_config.json",
+              "video_preprocessor_config.json",
+              "tokenizer_config.json",
+              "tokenizer.json",
+              "merges.txt",
+              "vocab.json",
+          )
+          missing = [name for name in expected if not (root / name).is_file()]
+          if missing:
+              raise SystemExit(f"missing processor files: {missing}")
+          weights = list(root.glob("*.safetensors"))
+          if weights:
+              raise SystemExit(f"unexpected weight shards in CI processor cache: {weights}")
+          PY
+
+      - name: Ruff lint check
+        run: python -B -m ruff check .
+
+      - name: Ruff format check
+        run: python -B -m ruff format --check .
+
+      - name: Verify golden numerical recipes (offline)
+        env:
+          OCULA_LOCAL_PROCESSOR: ${{ runner.temp }}/qwen3-vl-8b-processor
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+        run: python -B -m pytest tests/test_recipe_golden.py -v
+
+      - name: Run full offline CPU test suite
+        env:
+          OCULA_LOCAL_PROCESSOR: ${{ runner.temp }}/qwen3-vl-8b-processor
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+        run: python -B -m pytest -ra

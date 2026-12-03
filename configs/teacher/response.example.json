@@ -1,0 +1,28 @@
+{
+  "candidates": [
+    {
+      "x": 0.3,
+      "y": 0.4,
+      "importance": 3,
+      "changing": "yes",
+      "confidence": 0.8
+    },
+    {
+      "x": 0.7,
+      "y": 0.6,
+      "importance": 2,
+      "changing": "no",
+      "confidence": 0.9
+    }
+  ],
+  "pair_candidates": [
+    {
+      "index": 1,
+      "importance": 3
+    },
+    {
+      "index": 0,
+      "importance": 2
+    }
+  ]
+}

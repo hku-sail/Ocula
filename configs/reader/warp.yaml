@@ -1,0 +1,36 @@
+# Adapted Reader: vision LoRA, two complete QA passes at strengths 0.43 and 0.60 on centre-warp placements. Paths: build_clean_reader_manifest and derive_warp_placements outputs.
+manifest: data/reader_clean.json
+weights: weights/Qwen3-VL-8B-Instruct
+sources: [llava_video, nextqa, perception_test, vicas]
+qa_alphas: [0.43, 0.60]
+initial_read: centre_warp
+steps: 5188
+batch_videos: 16
+questions: 4
+seed: 47
+sensor: {pixels: 16384, alpha: 0.60, radius: 0.1}
+vision_lora_rank: 32
+vision_lora_alpha: 64
+lr_vision: 0.00005
+warmup_steps: 200
+min_lr_ratio: 0.1
+weight_decay: 0.01
+grad_clip: 1.0
+trajectory_labels: data/placements/fit.jsonl
+trajectory_sources: [llava_video, nextqa, perception_test, vicas]
+trajectory_chunk: 16
+trajectory_nominal_dt: 0.6
+trajectory_random_probability: 0.2
+train_uniform: false
+decode_threads: 4
+save_every: 250
+keep_steps: [1000, 2594, 4000, 5188]
+eval_every: 1000
+eval_at_start: true
+eval_split: reader_fit_dev
+eval_reads:
+  - {name: warp_043, alpha: 0.43, trajectory: true, label_set: data/placements/dev.jsonl}
+  - {name: warp_050, alpha: 0.50, trajectory: true, label_set: data/placements/dev.jsonl}
+  - {name: warp_060, alpha: 0.60, trajectory: true, label_set: data/placements/dev.jsonl}
+wandb_project: ocula-reader
+wandb_group: reader_lora_warp
