@@ -2,9 +2,9 @@
 
 # Ocula: Active Sparse Perception Makes Better Visual Encoders
 
-**Bixing Wu**<sup>1,\*</sup> &nbsp;·&nbsp; **Chenghan Yang**<sup>2,\*</sup> &nbsp;·&nbsp; **Lihe Yang**<sup>3</sup> &nbsp;·&nbsp; **Yujia Zhang**<sup>3</sup> &nbsp;·&nbsp; **Xiaoyang Wu**<sup>3,&dagger;</sup> &nbsp;·&nbsp; **Hengshuang Zhao**<sup>3,&ddagger;</sup>
+**Bixing Wu**<sup>1,\*</sup> &nbsp;·&nbsp; **Chenghan Yang**<sup>2,\*</sup> &nbsp;·&nbsp; **Lihe Yang**<sup>1</sup> &nbsp;·&nbsp; **Yujia Zhang**<sup>1</sup> &nbsp;·&nbsp; **Xiaoyang Wu**<sup>1,&dagger;</sup> &nbsp;·&nbsp; **Hengshuang Zhao**<sup>1,&ddagger;</sup>
 
-<sup>1</sup> Zhejiang University &nbsp;&nbsp; <sup>2</sup> Tsinghua University &nbsp;&nbsp; <sup>3</sup> The University of Hong Kong
+<sup>1</sup> The University of Hong Kong &nbsp;&nbsp; <sup>2</sup> Tsinghua University
 
 <sub><sup>\*</sup> Equal contribution &nbsp;·&nbsp; <sup>&dagger;</sup> Project lead &nbsp;·&nbsp; <sup>&ddagger;</sup> Corresponding author</sub>
 
