@@ -1,13 +1,23 @@
 [build-system]
-requires = ["setuptools>=75", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ocula"
-version = "0.1.0"
+version = "1.0.0"
 description = "Ocula: Active Sparse Perception Makes Better Visual Encoders"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [
+  { name = "Bixing Wu" },
+  { name = "Chenghan Yang" },
+  { name = "Lihe Yang" },
+  { name = "Yujia Zhang" },
+  { name = "Xiaoyang Wu" },
+  { name = "Hengshuang Zhao" },
+]
 dependencies = [
   # PyAV wheels bundle FFmpeg. This version preserves the reference recipe's decoded pixels.
   "av==17.0.1",
@@ -31,6 +41,12 @@ dev = ["pytest>=8", "ruff>=0.12"]
 wandb = ["wandb>=0.21"]
 # scripts/data/build_manifest.py reads the benchmarks' parquet annotations
 data = ["pandas>=2", "pyarrow>=15"]
+
+[project.urls]
+Homepage = "https://ocula-asp.github.io/"
+Paper = "https://arxiv.org/abs/2612.02359"
+Repository = "https://github.com/hku-sail/Ocula"
+Models = "https://huggingface.co/Ocula-ASP"
 
 [tool.setuptools.packages.find]
 include = ["ocula*", "scripts*"]

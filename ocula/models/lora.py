@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
 
 from ocula.models.geometry import SensorConfig
 from ocula.utils import atomic_save, file_hash
+
+if TYPE_CHECKING:
+    from transformers import Qwen3VLForConditionalGeneration
 
 # The linears of every vision block and of the mergers; the patch stem is a Conv3d.
 TARGETS = (
@@ -18,12 +22,12 @@ TARGETS = (
 )
 
 
-def vision_tower(model) -> nn.Module:
+def vision_tower(model: Qwen3VLForConditionalGeneration) -> nn.Module:
     return model.model.visual
 
 
 def add_vision_lora(
-    model,
+    model: Qwen3VLForConditionalGeneration,
     rank: int,
     alpha: int,
     *,
@@ -50,11 +54,13 @@ def add_vision_lora(
     return params
 
 
-def vision_lora_named_parameters(model) -> list[tuple[str, nn.Parameter]]:
+def vision_lora_named_parameters(
+    model: Qwen3VLForConditionalGeneration,
+) -> list[tuple[str, nn.Parameter]]:
     return [(n, p) for n, p in vision_tower(model).named_parameters() if "lora_" in n]
 
 
-def save_vision_lora(model, path: Path | str, meta: dict) -> None:
+def save_vision_lora(model: Qwen3VLForConditionalGeneration, path: Path | str, meta: dict) -> None:
     """The adapter's state and `meta` (its rank and alpha, and the training contract)."""
     from peft import get_peft_model_state_dict
 
@@ -71,13 +77,17 @@ def _restore(model, payload: dict) -> dict:
     return payload["meta"]
 
 
-def load_vision_lora_state(model, path: Path | str) -> dict:
+def load_vision_lora_state(model: Qwen3VLForConditionalGeneration, path: Path | str) -> dict:
     """Restore a saved adapter into the LoRA already injected in `model`; returns its meta."""
     return _restore(model, torch.load(path, map_location="cpu", weights_only=True))
 
 
 def load_vision_lora(
-    model, path: Path | str, merge: bool = True, *, expected_base_identity: str | None = None
+    model: Qwen3VLForConditionalGeneration,
+    path: Path | str,
+    merge: bool = True,
+    *,
+    expected_base_identity: str | None = None,
 ) -> dict:
     """Load a saved adapter, frozen, and with `merge` fold it into the vision weights, so reads
     compute what the plain model computes (peft's wrappers stay around the merged linears); the

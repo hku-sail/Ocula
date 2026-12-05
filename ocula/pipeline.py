@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import RLock
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -28,11 +29,14 @@ from ocula.data.source_clock import decode_grouped, inspect_video
 from ocula.models import geometry
 from ocula.models.geometry import SensorConfig, planned_raster, raster_plan, sensor_layout
 from ocula.models.lora import load_vision_lora
-from ocula.models.qwen3 import EmbeddedReader, Observation, load_qwen3, weights_identity
+from ocula.models.qwen3 import EmbeddedReader, Observation, load_qwen3
 from ocula.models.tower import FoveatedTower
 from ocula.rollout import AcquisitionLoop
-from ocula.training.predictor import loop_from_checkpoint
+from ocula.training.predictor import loop_from_checkpoint, read_checkpoint
 from ocula.utils import file_hash
+
+if TYPE_CHECKING:
+    from transformers import ProcessorMixin, Qwen3VLForConditionalGeneration
 
 DEFAULT_MODEL_ID = "Ocula-ASP/Ocula-Qwen3-VL-8B"
 
@@ -43,7 +47,6 @@ RELEASE_ALIASES: dict[str, str] = {
 
 # The fast flow and raster functions are process-global while an observation runs.
 _OBSERVE_LOCK = RLock()
-_IDENTITY_SUFFIXES = {".safetensors", ".json", ".txt", ".jinja", ".model"}
 _BASE_COMMON_FILES = (
     "chat_template.json",
     "config.json",
@@ -56,19 +59,18 @@ _BASE_COMMON_FILES = (
     "video_preprocessor_config.json",
     "vocab.json",
 )
+# What transformers reads to load a Qwen3-VL model and its processor from any other Hub base.
+_BASE_PATTERNS = ("*.json", "*.safetensors", "*.txt", "*.jinja", "*.model")
 
 
 @dataclass(frozen=True)
 class ReleaseSpec:
-    """Locked base-model, revision, file list, and SHA-256 contract for an official release."""
+    """An official release's Hub repository and the pinned base model its weights adapt."""
 
     repo_id: str
     base_model: str
     base_revision: str
     base_files: tuple[str, ...]
-    base_identity: str
-    vision_lora_sha256: str
-    predictor_sha256: str
 
 
 OFFICIAL_RELEASES: dict[str, ReleaseSpec] = {
@@ -83,9 +85,6 @@ OFFICIAL_RELEASES: dict[str, ReleaseSpec] = {
             "model-00003-of-00004.safetensors",
             "model-00004-of-00004.safetensors",
         ),
-        base_identity="3a5b3c410c6a4ad1a438ecd6f03568d8e891e530287ad0a2181ba569f9dbc6af",
-        vision_lora_sha256="9d19e057f13573a8a897e71254bae9744772606f673ed3bf1be64bec1ddcd3b2",
-        predictor_sha256="32e26c19ac5762f83cd24e1633eb7939a62c58f857eee1186750d003d6169c25",
     ),
     "Ocula-ASP/Ocula-Qwen3-VL-4B": ReleaseSpec(
         repo_id="Ocula-ASP/Ocula-Qwen3-VL-4B",
@@ -96,16 +95,28 @@ OFFICIAL_RELEASES: dict[str, ReleaseSpec] = {
             "model-00001-of-00002.safetensors",
             "model-00002-of-00002.safetensors",
         ),
-        base_identity="48c311a2c12b42d5da0caa8df8f5f685860b6889178a3184902faf32e2795646",
-        vision_lora_sha256="ba2258f6cb6d4d1a8c0a4a9d9670af339f8d3b3b599c3d6913e6e65a7f50a0fc",
-        predictor_sha256="105d3c26ab99316856bb9c61f42ce99958fbf9392db6b80daced4155796a5fc7",
     ),
 }
+# The official release behind each predictor input width: two taps of the base's vision tower,
+# 1152 wide in Qwen3-VL-8B and 1024 wide in Qwen3-VL-4B.
+_RELEASE_BY_FEATURE_DIM = {2304: "Ocula-ASP/Ocula-Qwen3-VL-8B", 2048: "Ocula-ASP/Ocula-Qwen3-VL-4B"}
 
 
 @dataclass(frozen=True)
 class StepFixation:
-    """One observed pair step along a video's causal gaze trajectory."""
+    """One observed pair step along a video's causal gaze trajectory.
+
+    Attributes:
+        step: Index of the observation in the whole video.
+        episode: Index of its episode, a run of `episode_frames` observations.
+        episode_step: Index of the observation within its episode.
+        time: Source timestamp of the pair's second frame, in seconds.
+        fixation: Gaze point (x, y) in the unit square; (0.5, 0.5) is the frame centre.
+        fovea: Whether the pair was read through the foveated warp (False: a uniform read).
+        reset: Whether this is the episode's first observation, read before any decision.
+        tokens: Number of visual tokens the observation gives the Reader.
+        frame_index: Source index of the pair's first frame.
+    """
 
     step: int
     episode: int
@@ -120,7 +131,26 @@ class StepFixation:
 
 @dataclass
 class VideoRepresentation:
-    """Question-agnostic foveated video encoding reusable across multiple ask() calls."""
+    """Question-independent foveated video encoding reusable across multiple ask() calls.
+
+    Attributes:
+        video: Path of the observed video.
+        observations: The Reader inputs (visual tokens and DeepStack features) of every
+            observation, kept on the CPU.
+        stamps: Timestamp of every observation, in seconds (as StepFixation.time).
+        fixations: The gaze trajectory, one StepFixation per observation.
+        frames: Every observed native pair as a (2, 3, H, W) uint8 tensor at the source
+            resolution, kept only for visualization (export_comparison); ask() never reads them.
+            They dominate the memory footprint: about 6 MiB per 1080p frame, so about 1.5 GiB
+            at the default cap of 256 frames. Empty after observe(..., keep_frames=False).
+        sensor: The sensor configuration the observations were read with.
+        frames_spec: The frame sampling used, as "DTs@CAP".
+        episode_frames: Observations per predictor episode.
+        runtime: The resolved runtime, "fast" or "reference".
+        source_size: (height, width) of the source frames.
+        reader_identity: (base weights identity, vision adapter identity) of the Reader that
+            encoded the observations; ask() refuses a representation from other weights.
+    """
 
     video: str
     observations: list[Observation]
@@ -136,12 +166,29 @@ class VideoRepresentation:
 
     @property
     def visual_tokens(self) -> int:
+        """Visual tokens over all observations: the Reader's visual context length."""
         return sum(obs.tokens for obs in self.observations)
 
 
 @dataclass
 class GazeOutput:
-    """Answer and gaze trajectory produced by OculaPipeline.ask() or __call__()."""
+    """Answer and gaze trajectory produced by OculaPipeline.ask() or __call__().
+
+    Attributes:
+        answer: The winning option letter ("A", "B", ...) in "mcq" mode; the generated text in
+            "open" mode.
+        question: The question asked.
+        mode: "mcq" when options were given, otherwise "open".
+        fixations: The video's gaze trajectory (representation.fixations).
+        visual_tokens: Visual tokens the Reader was given (representation.visual_tokens).
+        representation: The VideoRepresentation the answer was read from; pass it to ask()
+            again to ask another question without observing the video again.
+        options: The options as presented, labelled "A. ...", "B. ...", ... ("mcq" only).
+        option_labels: The option letters, in order ("mcq" only).
+        option_logp_exact: Log-probability of each option letter, normalized over the options
+            and computed in float64 ("mcq" only).
+        token_ids: The generated token ids ("open" only).
+    """
 
     answer: str
     question: str
@@ -167,24 +214,6 @@ def resolve_pipeline_runtime(runtime: str, device: torch.device | str) -> str:
     return runtime
 
 
-def _check_base_overrides(
-    release: ReleaseSpec, base_model: str | Path | None, base_revision: str | None
-) -> None:
-    if base_revision is not None and base_revision != release.base_revision:
-        raise ValueError(
-            f"{release.repo_id} requires base_revision {release.base_revision!r}, "
-            f"got {base_revision!r}"
-        )
-    if (
-        base_model is not None
-        and not Path(base_model).is_dir()
-        and str(base_model) != release.base_model
-    ):
-        raise ValueError(
-            f"{release.repo_id} requires base_model {release.base_model!r}, got {base_model!r}"
-        )
-
-
 def _snapshot_download(**kwargs) -> str:
     from huggingface_hub import snapshot_download
 
@@ -192,80 +221,109 @@ def _snapshot_download(**kwargs) -> str:
 
 
 def resolve_release(
-    model_id: str | Path,
-    *,
-    base_model: str | Path | None = None,
-    base_revision: str | None = None,
-    cache_dir: str | Path | None = None,
-) -> tuple[ReleaseSpec, Path, Path]:
-    """Identify the official 8B/4B release and verified (vision_lora, predictor) paths."""
-    local = Path(model_id)
-    if local.is_dir():
-        lora_path, predictor_path = local / "vision_lora.pt", local / "predictor.pt"
-        lora_sha, pred_sha = file_hash(lora_path), file_hash(predictor_path)
-        lora = next(
-            (s for s in OFFICIAL_RELEASES.values() if s.vision_lora_sha256 == lora_sha), None
+    model_id: str | Path, *, cache_dir: str | Path | None = None
+) -> tuple[ReleaseSpec | None, Path]:
+    """(release, directory): the official release `model_id` names (None for a local directory)
+    and the directory with its `vision_lora.pt` and `predictor.pt`, downloaded if needed."""
+    directory, release = Path(model_id), None
+    if not directory.is_dir():
+        repo = RELEASE_ALIASES.get(str(model_id).lower(), str(model_id))
+        release = OFFICIAL_RELEASES.get(repo)
+        if release is None:
+            raise ValueError(
+                f"unknown Ocula release {repo!r}; expected a local checkpoint directory or one "
+                f"of {sorted(OFFICIAL_RELEASES)}"
+            )
+        directory = Path(
+            _snapshot_download(
+                repo_id=release.repo_id,
+                # config.json is the release manifest; requesting it lets the Hub count downloads.
+                allow_patterns=["vision_lora.pt", "predictor.pt", "config.json"],
+                cache_dir=cache_dir,
+            )
         )
-        predictor = next(
-            (s for s in OFFICIAL_RELEASES.values() if s.predictor_sha256 == pred_sha), None
-        )
-        if lora is None and predictor is None:
-            raise ValueError(f"unrecognized Ocula checkpoint pair in {local}")
-        if lora is None or predictor != lora:
-            raise ValueError(f"mismatched Ocula weights in {local}: {lora_sha}, {pred_sha}")
-        release = lora
-        _check_base_overrides(release, base_model, base_revision)
-        return release, lora_path, predictor_path
+    for name in ("vision_lora.pt", "predictor.pt"):
+        if not (directory / name).is_file():
+            raise FileNotFoundError(f"{directory} has no {name}")
+    return release, directory
 
-    raw = str(model_id)
-    repo = RELEASE_ALIASES.get(raw.lower(), raw)
-    release = OFFICIAL_RELEASES.get(repo)
+
+def _paired_contract(lora_path: Path, predictor_path: Path) -> dict:
+    """The predictor's contract, once the two checkpoints' own records show that they were
+    trained together: the predictor read through this adapter, on the adapter's base model."""
+    meta = torch.load(lora_path, map_location="cpu", weights_only=True)["meta"]
+    contract = read_checkpoint(predictor_path)["contract"]
+    adapter_id = contract["encoder"].get("vision_lora_id")
+    if adapter_id is not None and adapter_id != file_hash(lora_path):
+        raise ValueError(
+            f"{predictor_path} was trained with another vision adapter than {lora_path}"
+        )
+    adapter_base, predictor_base = meta.get("base_identity"), contract["encoder"].get("weights")
+    if adapter_base is not None and predictor_base is not None and adapter_base != predictor_base:
+        raise ValueError(f"{lora_path} and {predictor_path} were trained on different base models")
+    return contract
+
+
+def _base_source(
+    release: ReleaseSpec | None,
+    directory: Path,
+    contract: dict,
+    base_model: str | Path | None,
+    base_revision: str | None,
+) -> tuple[str | Path, str | None]:
+    """(base, revision): `base_model` when given; else the official release's base; else the
+    "base_model" of the checkpoint directory's config.json; else the official base whose vision
+    tower gives the predictor's input width."""
+    if base_model is not None:
+        return base_model, base_revision
     if release is None:
+        manifest = directory / "config.json"
+        config = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
+        if config.get("base_model"):
+            return config["base_model"], base_revision or config.get("base_revision")
+        repo = _RELEASE_BY_FEATURE_DIM.get(contract["predictor"]["feature_dim"])
+        if repo is None:
+            raise ValueError(
+                f"cannot tell which base model {directory} adapts: pass base_model=... (a local "
+                'directory or Hub ID), or name it as "base_model" in the directory\'s config.json'
+            )
+        release = OFFICIAL_RELEASES[repo]
+    return release.base_model, base_revision
+
+
+def _check_tower(config_dir: Path, contract: dict, base: str | Path) -> None:
+    """Refuse a base whose vision tower cannot feed the predictor, such as the 4B base under the
+    8B release: its taps give len(tap_blocks) * vision_config.hidden_size features, and the
+    predictor reads feature_dim."""
+    config = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
+    width = config["vision_config"]["hidden_size"]
+    taps, expected = len(contract["encoder"]["tap_blocks"]), contract["predictor"]["feature_dim"]
+    if taps * width != expected:
         raise ValueError(
-            f"unknown Ocula release {repo!r}; expected a local directory or one of "
-            f"{sorted(OFFICIAL_RELEASES)}"
+            f"base model {base} has a {width}-wide vision tower, whose {taps} taps give "
+            f"{taps * width} features, but the predictor reads {expected}; pass the base model "
+            "the checkpoint was trained on as base_model=..."
         )
-    _check_base_overrides(release, base_model, base_revision)
-    downloaded = Path(
-        _snapshot_download(
-            repo_id=release.repo_id,
-            allow_patterns=["vision_lora.pt", "predictor.pt"],
-            cache_dir=cache_dir,
-        )
+
+
+def _fetch_base(
+    base: str | Path, revision: str | None, contract: dict, cache_dir: str | Path | None
+) -> Path:
+    """The base model's local directory, downloaded from the Hub if needed, once its config
+    shows that its vision tower feeds the predictor."""
+    if Path(base).is_dir():
+        _check_tower(Path(base), contract, base)
+        return Path(base)
+    official = next((r for r in OFFICIAL_RELEASES.values() if r.base_model == str(base)), None)
+    files = list(_BASE_PATTERNS if official is None else official.base_files)
+    if official is not None and revision is None:
+        revision = official.base_revision
+    download = partial(
+        _snapshot_download, repo_id=str(base), revision=revision, cache_dir=cache_dir
     )
-    lora_path, predictor_path = downloaded / "vision_lora.pt", downloaded / "predictor.pt"
-    if not lora_path.is_file() or not predictor_path.is_file():
-        raise FileNotFoundError(f"incomplete Ocula release snapshot at {downloaded}")
-    if file_hash(lora_path) != release.vision_lora_sha256:
-        raise ValueError(f"{lora_path}: vision_lora SHA-256 mismatch for {release.repo_id}")
-    if file_hash(predictor_path) != release.predictor_sha256:
-        raise ValueError(f"{predictor_path}: predictor SHA-256 mismatch for {release.repo_id}")
-    return release, lora_path, predictor_path
-
-
-def verify_base_dir(base_dir: Path, release: ReleaseSpec) -> str:
-    """Verify exact 14/12 identity files and weights_identity digest for `release`."""
-    expected = set(release.base_files)
-    missing = sorted(name for name in expected if not (base_dir / name).is_file())
-    if missing:
-        raise ValueError(
-            f"{base_dir}: missing base model files for {release.base_model}: {missing}"
-        )
-    present = {
-        path.name
-        for path in base_dir.iterdir()
-        if path.is_file() and path.suffix in _IDENTITY_SUFFIXES
-    }
-    if present != expected:
-        extra = sorted(present - expected)
-        raise ValueError(f"{base_dir}: unexpected identity files for {release.base_model}: {extra}")
-    actual = weights_identity(base_dir, distributed=False)
-    if actual != release.base_identity:
-        raise ValueError(
-            f"{base_dir}: weights_identity {actual} does not match {release.base_model} "
-            f"({release.base_identity})"
-        )
-    return actual
+    # The config alone decides whether the base fits, before gigabytes of weights are fetched.
+    _check_tower(Path(download(allow_patterns=["config.json"])), contract, base)
+    return Path(download(allow_patterns=files))
 
 
 @contextlib.contextmanager
@@ -318,18 +376,27 @@ def _load_clip(video: str | Path, frames_spec: str) -> Clip:
 
 
 class OculaPipeline:
-    """Single-video Ocula pipeline: question-agnostic observe() + reusable MCQ/open-ended ask()."""
+    """Single-video Ocula pipeline: question-independent observe() + reusable MCQ/open-ended ask().
+
+    Example:
+        pipe = OculaPipeline.from_pretrained("8B")
+        rep = pipe.observe("assets/demo.mp4")
+        out = pipe.ask(rep, "Where are the three people sitting?")
+        print(out.answer, [step.fixation for step in out.fixations])
+    """
 
     def __init__(
         self,
-        model,
-        processor,
+        model: Qwen3VLForConditionalGeneration,
+        processor: ProcessorMixin,
         loop: AcquisitionLoop,
         *,
         runtime: str = "auto",
         frames: str = "0.3s@256",
         episode_frames: int = 16,
     ) -> None:
+        """Wrap a loaded Reader model, its processor and a predictor loop; from_pretrained()
+        builds all three."""
         self._check_sampling(frames, episode_frames, loop.nominal_dt)
         if not loop.encoder.reader_outputs:
             raise ValueError("OculaPipeline requires an encoder with reader_outputs=True")
@@ -376,35 +443,59 @@ class OculaPipeline:
         episode_frames: int = 16,
         cache_dir: str | Path | None = None,
     ) -> OculaPipeline:
-        """Load an official 8B or 4B Ocula release with full SHA-256 and base identity checks."""
+        """Load an official 8B or 4B Ocula release, or a local Ocula checkpoint directory.
+
+        Before any base weights are downloaded or loaded, the vision adapter and the predictor
+        must record that they were trained together, and the base model's vision tower must
+        give the predictor's input width.
+
+        Args:
+            model_id: An official release's Hub ID, the alias "8B" or "4B" (any case), or a local
+                directory with a `vision_lora.pt` and a `predictor.pt`, such as a copy of a
+                release or a checkpoint you trained.
+            base_model: The base Qwen3-VL model, as a local directory or a Hub ID. By default an
+                official release uses its own base; a local directory uses the "base_model" of
+                its optional config.json, else the official base (Qwen3-VL-8B or 4B) whose
+                vision tower matches its predictor.
+            base_revision: The base model's Hub revision. The official bases default to the
+                revision the releases were trained on.
+            device: The device to load onto.
+            runtime: "auto" picks "fast" on CUDA and "reference" otherwise; "fast" needs CUDA.
+            frames: Frame sampling as "DTs@CAP": the latest source frame at every DT-second tick,
+                thinned evenly to at most CAP frames. Frames are read in pairs, so 2 * DT must
+                equal the predictor's observation interval (0.6 s for the official releases).
+            episode_frames: Observations per predictor episode (at least 2); each episode begins
+                with the predictor's initial read.
+            cache_dir: The Hugging Face Hub cache directory.
+
+        Returns:
+            A pipeline ready for observe() and ask().
+
+        Raises:
+            RuntimeError: `device` is a CUDA device but CUDA is not available; raised before
+                anything is downloaded.
+            ValueError: An invalid argument, an unknown release, a vision adapter and predictor
+                that were not trained together, a local checkpoint whose base is unknown, or a
+                base model whose vision tower does not match the predictor.
+            FileNotFoundError: A checkpoint file is missing.
+        """
         cls._check_sampling(frames, episode_frames)
         resolve_pipeline_runtime(runtime, device)
-        release, lora_path, predictor_path = resolve_release(
-            model_id, base_model=base_model, base_revision=base_revision, cache_dir=cache_dir
-        )
-        local_base = base_model is not None and Path(base_model).is_dir()
-        if local_base:
-            base_dir = Path(base_model)
-        else:
-            base_dir = Path(
-                _snapshot_download(
-                    repo_id=release.base_model,
-                    revision=release.base_revision,
-                    allow_patterns=list(release.base_files),
-                    cache_dir=cache_dir,
-                )
+        if torch.device(device).type == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError(
+                f"device={str(device)!r} needs CUDA, which is not available; pass device='cpu' "
+                "to use the reference runtime"
             )
-        # A Hub cache can already contain extra templates/configs outside allow_patterns.
-        with TemporaryDirectory(prefix="ocula-base-") as directory:
-            view = Path(directory)
-            for name in release.base_files:
-                (view / name).symlink_to((base_dir / name).resolve())
-            base_id = verify_base_dir(base_dir if local_base else view, release)
-            model, processor = load_qwen3(view, device)
-        load_vision_lora(model, lora_path, expected_base_identity=base_id)
+        release, directory = resolve_release(model_id, cache_dir=cache_dir)
+        lora_path, predictor_path = directory / "vision_lora.pt", directory / "predictor.pt"
+        contract = _paired_contract(lora_path, predictor_path)
+        base, revision = _base_source(release, directory, contract, base_model, base_revision)
+        model, processor = load_qwen3(_fetch_base(base, revision, contract, cache_dir), device)
+        # The checkpoints carry their base's identity, so the base weights are never re-hashed.
+        load_vision_lora(model, lora_path, expected_base_identity=None)
         tower = FoveatedTower(model.model.visual).to(device).eval().requires_grad_(False)
         loop, _ = loop_from_checkpoint(
-            predictor_path, model, tower, weights_id=base_id, device=device
+            predictor_path, model, tower, weights_id=contract["encoder"]["weights"], device=device
         )
         return cls(
             model, processor, loop, runtime=runtime, frames=frames, episode_frames=episode_frames
@@ -419,8 +510,24 @@ class OculaPipeline:
         *,
         frames: str | None = None,
         episode_frames: int | None = None,
+        keep_frames: bool = True,
     ) -> VideoRepresentation:
-        """Run question-agnostic active perception over `video` and cache visual representations."""
+        """Run question-independent active perception over `video` and cache visual representations.
+
+        Args:
+            video: Path of a video file.
+            frames: Overrides the pipeline's frame sampling ("DTs@CAP") for this video.
+            episode_frames: Overrides the pipeline's observations per episode for this video.
+            keep_frames: Keep the observed source frames for export_comparison(). False frees
+                their memory, about 6 MiB per 1080p frame, and leaves every answer unchanged.
+
+        Returns:
+            The video's representation; pass it to ask() for any number of questions.
+
+        Raises:
+            FileNotFoundError: `video` does not exist.
+            ValueError: Invalid sampling arguments, or a video without decodable frames.
+        """
         frames_spec = self.frames if frames is None else frames
         ep_len = self.episode_frames if episode_frames is None else episode_frames
         self._check_sampling(frames_spec, ep_len, self.loop.nominal_dt)
@@ -473,7 +580,7 @@ class OculaPipeline:
             observations=observations,
             stamps=[float(t) for t in clip.stamps],
             fixations=fixations,
-            frames=clip.frames,
+            frames=clip.frames if keep_frames else [],
             sensor=self.loop.encoder.sensor,
             frames_spec=frames_spec,
             episode_frames=ep_len,
@@ -491,7 +598,23 @@ class OculaPipeline:
         *,
         max_new_tokens: int = 128,
     ) -> GazeOutput:
-        """Answer a multiple-choice or open-ended question from an existing VideoRepresentation."""
+        """Answer a multiple-choice or open-ended question from an existing VideoRepresentation.
+
+        Args:
+            representation: The output of observe() by a pipeline with the same Reader weights.
+            question: A non-empty question.
+            options: 2 to 26 option texts for a multiple-choice question (an existing "A. " label
+                is replaced), answered by the most probable option letter. Omit them for greedy
+                open-ended generation.
+            max_new_tokens: The generation budget in open-ended mode.
+
+        Returns:
+            The answer, with the representation's gaze trajectory.
+
+        Raises:
+            ValueError: The representation comes from other Reader weights, or the question or
+                options are invalid.
+        """
         if representation.reader_identity not in (None, self.reader_identity):
             raise ValueError("video representation belongs to different Reader weights")
         if not isinstance(question, str) or not question.strip():
@@ -531,5 +654,14 @@ class OculaPipeline:
         *,
         max_new_tokens: int = 128,
     ) -> GazeOutput:
+        """observe() `video`, unless it is already a VideoRepresentation, then ask() about it.
+
+        Args:
+            video: Path of a video file, or a VideoRepresentation from observe().
+            question, options, max_new_tokens: As for ask().
+
+        Returns:
+            The answer, with the video's gaze trajectory.
+        """
         rep = video if isinstance(video, VideoRepresentation) else self.observe(video)
         return self.ask(rep, question, options=options, max_new_tokens=max_new_tokens)

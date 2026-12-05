@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Train the Predictor on teacher labels (ocula/training/predictor.py).
 
 python -m scripts.train_predictor --config configs/predictor/ranked_set.yaml --out RUN
@@ -22,9 +21,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        required=True,
+        help="the run's YAML or JSON configuration, e.g. configs/predictor/ranked_set.yaml",
+    )
+    parser.add_argument(
+        "--out", type=Path, required=True, help="the run directory: new or empty unless --resume"
+    )
+    parser.add_argument(
+        "--resume", action="store_true", help="continue the run in --out from its last.pt"
+    )
     parser.add_argument(
         "--stop-after", type=int, default=0, help="stop after this step (smoke tests)"
     )

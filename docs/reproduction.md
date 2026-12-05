@@ -20,16 +20,6 @@ hf download Ocula-ASP/Ocula-Qwen3-VL-8B vision_lora.pt predictor.pt \
   --local-dir weights/ocula-8b
 ```
 
-The official pipeline verifies both published artifact digests and the 14-file base identity. The lower-level evaluation and training tools also accept locally trained checkpoints. For the published 8B files, check the release hashes before running these tools:
-
-```bash
-(cd weights/ocula-8b && sha256sum -c - <<'SHA'
-9d19e057f13573a8a897e71254bae9744772606f673ed3bf1be64bec1ddcd3b2  vision_lora.pt
-32e26c19ac5762f83cd24e1633eb7939a62c58f857eee1186750d003d6169c25  predictor.pt
-SHA
-)
-```
-
 ---
 
 ## 2. Core8 Benchmark Suite & Manifest Construction

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Single-video Ocula demo: run MCQ or open-ended QA and optionally export a 3-panel MP4/GIF
 and gaze trajectory JSON.
 
@@ -17,11 +16,9 @@ from ocula.pipeline import DEFAULT_MODEL_ID, RELEASE_ALIASES, OculaPipeline
 from ocula.utils import atomic_json
 from ocula.visualize import export_comparison
 
-_MODEL_ALIASES = dict(RELEASE_ALIASES)
-
 
 def resolve_model_arg(model: str) -> str:
-    return _MODEL_ALIASES.get(model.lower(), model)
+    return RELEASE_ALIASES.get(model.lower(), model)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -31,10 +28,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--model",
         default=DEFAULT_MODEL_ID,
-        help="official Hub repo ID (8B/4B or shorthand '8B'/'4B') or local checkpoint directory",
+        help="official release (Hub ID, or shorthand '8B'/'4B') or a local checkpoint directory "
+        "with vision_lora.pt and predictor.pt",
     )
-    parser.add_argument("--base-model", help="override base Qwen3-VL Hub ID or local directory")
-    parser.add_argument("--base-revision", help="explicit base Qwen3-VL commit revision")
+    parser.add_argument(
+        "--base-model",
+        help="base Qwen3-VL model (Hub ID or local directory); default: the checkpoint's own base",
+    )
+    parser.add_argument("--base-revision", help="Hub revision of the base model")
     parser.add_argument("--video", type=Path, required=True, help="input video file")
     parser.add_argument("--question", required=True, help="question to ask about the video")
     parser.add_argument(
@@ -79,13 +80,11 @@ def main(argv: list[str] | None = None) -> None:
         episode_frames=args.episode_frames,
         cache_dir=args.cache_dir,
     )
-    out = pipe(
-        args.video,
-        question=args.question,
-        options=args.options,
-        max_new_tokens=args.max_new_tokens,
-    )
-    if args.out_video is not None or args.out_gif is not None:
+    export = args.out_video is not None or args.out_gif is not None
+    # Without an export, the representation need not keep the source frames.
+    rep = pipe.observe(args.video, keep_frames=export)
+    out = pipe.ask(rep, args.question, args.options, max_new_tokens=args.max_new_tokens)
+    if export:
         export_comparison(
             out,
             out_video=args.out_video,

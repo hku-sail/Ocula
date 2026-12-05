@@ -180,12 +180,15 @@ class GazeFlowRuntime:
         )
 
     def identity(self) -> dict:
+        """The runtime's version, the Numba version and the integrator's step count."""
         return dict(
             runtime=RUNTIME_VERSION, numba_version=_NUMBA_VERSION, steps=geometry.FLOW_STEPS
         )
 
     @property
     def stats(self) -> dict:
+        """Call, fallback, compilation and parity-check counters and wall times, and whether the
+        first compiled call was verified or failed."""
         return dict(self._counts, verified_first=self._verified, failed=self._failed)
 
     @staticmethod
@@ -204,6 +207,9 @@ class GazeFlowRuntime:
         )
 
     def flow(self, x, y, size_hw, density):
+        """`geometry._flow` through the compiled kernel; inputs it does not support run the
+        original. The first compiled result must equal the original's exactly, or FlowParityError
+        is raised, then and on every later call."""
         self._counts["calls"] += 1
         if self._failed:
             raise FlowParityError("compiled Gaze flow previously failed exact parity")

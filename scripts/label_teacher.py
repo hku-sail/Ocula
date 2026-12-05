@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Offline multimodal teacher labeling pipeline for Stage-2 Gaze Predictor supervision.
 
 Constructs strictly causal frame packets (`pts <= current_time_seconds`, up to 3 history frames

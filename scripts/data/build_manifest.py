@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A benchmark's annotations as a JSONL manifest for scripts/evaluate.py: one
 line per video with its media path and multiple-choice records in the official option order.
 
@@ -354,9 +353,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--bench", choices=sorted(BUILDERS), required=True)
+    parser.add_argument(
+        "--bench",
+        choices=sorted(BUILDERS),
+        required=True,
+        help="the benchmark whose annotations to convert",
+    )
     parser.add_argument("--root", type=Path, help="instead of the default dataset root")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True, help="the JSONL manifest to write")
     args = parser.parse_args()
     videos = BUILDERS[args.bench](args.root or ROOTS[args.bench])
     missing = [

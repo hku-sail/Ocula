@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Score Qwen3-VL on a benchmark manifest (scripts/data/build_manifest.py). Each read is
 `pair:FRAMES:PIXELS[:sSIDE][|READ][#COMP]`. The Ocula reader reads native pairs: consecutive sampled
 frames [f0, f1] form one observation, read at one gaze on the sensor's grid at PIXELS and available at
@@ -449,12 +448,7 @@ def score_video(
 ) -> dict[str, list[dict]]:
     """Every read's rows for one video; each sampled frame is decoded once. If a sampled packet
     is never output (edit-list tail), the frames are re-sampled among the decoder's real outputs."""
-    media_ctx = (
-        local_media(video["media"])
-        if media_root is None
-        else local_media(video["media"], media_root=media_root)
-    )
-    with media_ctx as media:
+    with local_media(video["media"], media_root=media_root) as media:
         pts, legal, cut = legal_frames(media, video)
 
         def run(indices):
@@ -748,7 +742,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--episode-frames", type=int, default=16, help="observations per gaze episode"
     )
-    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="the benchmark manifest (JSONL from scripts.data.build_manifest)",
+    )
     parser.add_argument(
         "--media-root",
         type=Path,
@@ -756,8 +755,18 @@ def parse_args() -> argparse.Namespace:
         help="base directory for relative media paths in the manifest "
         "(falls back to OCULA_MEDIA_ROOT or data/media)",
     )
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--reads", nargs="+", required=True)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the report directory, new or empty: one JSON per read",
+    )
+    parser.add_argument(
+        "--reads",
+        nargs="+",
+        required=True,
+        help="reads of the form pair:FRAMES:PIXELS[:sSIDE][|READ][#COMP] (docs/reproduction.md)",
+    )
     parser.add_argument(
         "--label-set",
         action="append",
@@ -875,13 +884,9 @@ def score_manifest(args, reads: dict, label_sets: dict, videos, rank, world, dev
         for video in videos[rank::world]:
             forget()
             try:
-                media_root = getattr(args, "media_root", None)
-                if media_root is None:
-                    per_video = score_video(video, reads, reader, execution.encoders)
-                else:
-                    per_video = score_video(
-                        video, reads, reader, execution.encoders, media_root=media_root
-                    )
+                per_video = score_video(
+                    video, reads, reader, execution.encoders, media_root=args.media_root
+                )
             except Exception as error:  # preserve the common roster in accuracy and mark incomplete
                 failures.append(
                     dict(

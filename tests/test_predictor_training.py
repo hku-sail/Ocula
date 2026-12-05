@@ -122,6 +122,11 @@ RANKED = dict(candidates="c.jsonl", candidate_objective="ranked_set", sft_routin
         (dict(candidate_objective="ranked_set", sft_routing_target="cell"), "candidates file"),
         (dict(RANKED, rollout_mode="ranked_ior"), "greedy decoding"),
         (dict(RANKED, sft_routing_target="gaussian"), "cell routing"),
+        (dict(initial_read="center_warp"), "initial_read must be one of"),
+        (dict(rollout_mode="sample"), "rollout_mode must be one of"),
+        (dict(window_sampling="cylce"), "window_sampling must be one of"),
+        (dict(candidate_objective="ranked"), "candidate_objective must be one of"),
+        (dict(sft_routing_target="box"), "sft_routing_target must be one of"),
     ],
 )
 def test_invalid_settings_fail_at_construction(settings, error):

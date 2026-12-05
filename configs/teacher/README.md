@@ -37,6 +37,10 @@ used to generate ranked gaze supervision for Stage-2 Gaze Predictor training
 
 ## Running Offline Teacher Labeling (`scripts/label_teacher.py`)
 
+The Stage-2 labels released in `Ocula-Train` were produced with GPT-6.1-Sol as
+the offline teacher ([paper, Appendix A.3](https://arxiv.org/html/2612.02359v1#A1.SS3)).
+The commands below run the same protocol against any OpenAI-compatible endpoint.
+
 Ocula includes a zero-extra-dependency offline labeling pipeline (`ocula/teacher/`
 + `scripts/label_teacher.py`) using Python's standard library (`urllib.request`,
 `ssl`, `concurrent.futures`) and pure-Python schema validation. It works with

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Train the Reader's vision LoRA on foveated reads (ocula/training/reader.py), or score
 a saved adapter on the fixed development reads.
 
@@ -28,9 +27,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        required=True,
+        help="the run's YAML or JSON configuration, e.g. configs/reader/warp.yaml",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the run directory: new or empty unless --resume (--eval-only writes its scores here)",
+    )
+    parser.add_argument(
+        "--resume", action="store_true", help="continue the run in --out from its last.pt"
+    )
     parser.add_argument(
         "--eval-only", action="store_true", help="score the fixed development reads"
     )

@@ -31,6 +31,8 @@ class InferenceEncoder:
         self.encoder = encoder
 
     def encode(self, frame: Tensor, fixation: Tensor, fovea: bool) -> Observation:
+        """FoveatedEncoder.encode without its final copy to the CPU: the observation stays on the
+        encoder's device."""
         layout = self.encoder.layout((int(frame.shape[-2]), int(frame.shape[-1])), fixation, fovea)
         # The exact reference encode_frames path is retained. Omitting its
         # final .cpu() avoids a full observation GPU->CPU->GPU round trip.
@@ -47,12 +49,16 @@ class InferencePredictor:
         self._distribution: tuple | None = None  # (out, key, distribution)
 
     def initial_state(self, prior: Tensor) -> PredictorState:
+        """The predictor's own initial state (GazePredictor.initial_state)."""
         return self.predictor.initial_state(prior)
 
     def __call__(self, *args, **kwargs):
+        """forward(), as calling an nn.Module runs its forward."""
         return self.forward(*args, **kwargs)
 
     def forward(self, observation, state, *, dt, horizon, elapsed, readout=True):
+        """GazePredictor.forward run through `forward(predictor, ...)`, after dropping the cached
+        distribution of the previous readout."""
         # Never carry a readout into the next acquired observation. This
         # also makes predictor CUDA-graph replay safe when it reuses
         # output storage without incrementing Tensor version counters.
@@ -79,6 +85,8 @@ class InferencePredictor:
         return (self.predictor._sigma, fields)
 
     def position_distribution(self, out: dict) -> PositionDistribution:
+        """GazePredictor.position_distribution, cached for the latest unmodified readout so that
+        decide() and the rollout's recording compute it once."""
         key = self._distribution_key(out)
         cached = self._distribution
         if key is not None and cached is not None and cached[0] is out and cached[1] == key:
@@ -88,6 +96,8 @@ class InferencePredictor:
         return result
 
     def decide(self, out: dict, state: PredictorState, *, target=None) -> Action:
+        """GazePredictor.decide with one transfer to the host and the same float64 CPU arithmetic;
+        a `target`, or outputs on several devices, take the reference path."""
         if target is not None:
             return self.predictor.decide(out, state, target=target)
         distribution = self.position_distribution(out).detach()
@@ -111,6 +121,8 @@ class InferencePredictor:
     def advance(
         self, state: PredictorState, action: Action, memory: Tensor, visits: Tensor
     ) -> PredictorState:
+        """GazePredictor.advance; a CPU fixation's visit cell is computed on the CPU instead of
+        being read back from the device."""
         if action.fixation.device.type != "cpu":
             return self.predictor.advance(state, action, memory, visits)
         # Reference moves the point to GPU, then float(c) synchronizes it

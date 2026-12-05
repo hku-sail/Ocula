@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Derive a cleaned Reader FIT manifest, preserving all clocks and evaluation rows.
 
     python -m scripts.data.build_clean_reader_manifest --source MANIFEST --out CLEAN.json \
@@ -57,9 +56,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--audit", type=Path, required=True)
+    parser.add_argument(
+        "--source", type=Path, required=True, help="the Reader acquisition manifest to clean"
+    )
+    parser.add_argument(
+        "--out", type=Path, required=True, help="the cleaned manifest to write (must not exist)"
+    )
+    parser.add_argument(
+        "--audit", type=Path, required=True, help="the audit JSON to write (must not exist)"
+    )
     args = parser.parse_args()
     audit = build(args.source, args.out, args.audit)
     print({"before": audit["before"], "after": audit["after"], "schedule": audit["schedule"]})

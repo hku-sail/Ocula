@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Audit complete Core8 reports and compare two arms with a paired video bootstrap.
 
 `collect` runs on the host that holds the reports and loads one report at a time. A report must
@@ -444,11 +443,19 @@ def main(argv=None):
         "--arm", action="append", required=True, metavar="NAME=PATH", help="PATH has {dataset}"
     )
     gather.add_argument("--manifests", type=Path, help="this host's Core8 manifest directory")
-    gather.add_argument("--out", type=Path, required=True)
+    gather.add_argument(
+        "--out", type=Path, required=True, help="where to write the arms' 0/1 answers (JSON)"
+    )
     contrast = commands.add_parser("compare", help="paired bootstrap of arm A minus arm B")
-    contrast.add_argument("bits", type=Path, nargs="+")
-    contrast.add_argument("--arms", nargs=2, required=True, metavar=("A", "B"))
-    contrast.add_argument("--allow-cross-host", action="store_true")
+    contrast.add_argument("bits", type=Path, nargs="+", help="files written by collect")
+    contrast.add_argument(
+        "--arms", nargs=2, required=True, metavar=("A", "B"), help="report arm A minus arm B"
+    )
+    contrast.add_argument(
+        "--allow-cross-host",
+        action="store_true",
+        help="compare arms collected on different hosts",
+    )
     contrast.add_argument(
         "--preset",
         choices=("suite", "paper-main"),
@@ -466,7 +473,7 @@ def main(argv=None):
         help="number of bootstrap draws (paper-main requires 4000)",
     )
     for command in (gather, contrast):
-        command.add_argument("--suite", type=Path, default=CORE8)
+        command.add_argument("--suite", type=Path, default=CORE8, help="the Core8 suite YAML")
     agree = commands.add_parser("diff", help="report-by-report equality of two runs")
     agree.add_argument("a", type=Path, help="a directory of reports")
     agree.add_argument("b", type=Path, help="the other run's directory")

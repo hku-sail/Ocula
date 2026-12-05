@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Build the Predictor's FIT/DEV split from a labelled acquisition manifest.
 
 Records that share a parent or a media file with a Core8 video are dropped, closed transitively
@@ -229,17 +228,40 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    for name in ("manifest", "labels", "candidates", "label-protocol", "core8", "out"):
-        parser.add_argument(f"--{name}", type=Path, required=True)
+    paths = {
+        "manifest": "the acquisition manifest to split",
+        "labels": "the teacher labels (JSONL)",
+        "candidates": "the ranked teacher candidates (JSONL)",
+        "label-protocol": "the labeling protocol JSON, copied to OUT/protocol.json",
+        "core8": "the directory of Core8 manifests (NAME.jsonl) to isolate from",
+        "out": "the output directory (must not exist)",
+    }
+    for name, text in paths.items():
+        parser.add_argument(f"--{name}", type=Path, required=True, help=text)
     parser.add_argument("--media-root", type=Path, help="base for relative training media paths")
     parser.add_argument(
         "--core8-media-root", type=Path, help="Core8 media base (default: --media-root)"
     )
-    parser.add_argument("--sources", nargs="+", required=True)
+    parser.add_argument(
+        "--sources",
+        nargs="+",
+        required=True,
+        help="the training sources, used for the DEV draw and the per-source summaries",
+    )
     roster_source = parser.add_mutually_exclusive_group(required=True)
-    roster_source.add_argument("--dev-roster", type=Path)
-    roster_source.add_argument("--dev-per-source", type=int)
-    parser.add_argument("--seed", type=int, default=47)
+    roster_source.add_argument(
+        "--dev-roster",
+        type=Path,
+        help="a previous build's dev_roster.json: its heldout_records become DEV",
+    )
+    roster_source.add_argument(
+        "--dev-per-source",
+        type=int,
+        help="draw DEV as this many seeded parent/media groups per source",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=47, help="the seed of the --dev-per-source draw"
+    )
     args = parser.parse_args(argv)
 
     manifest = load_acquisition_manifest(args.manifest)

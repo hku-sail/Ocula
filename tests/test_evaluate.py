@@ -114,7 +114,7 @@ def test_reads_share_one_decode_per_frame_and_one_shrink_per_side_and_frame(monk
 
 def test_a_missing_frame_rescores_on_the_decoded_frames_and_rows_record_the_cut(monkeypatch):
     cut = dict(stop_exclusive=3)
-    monkeypatch.setattr(eval_mod, "local_media", nullcontext)
+    monkeypatch.setattr(eval_mod, "local_media", lambda media, media_root=None: nullcontext(media))
     legal = ([0.0, 0.1, 0.2], [0, 1, 2], cut)
     monkeypatch.setattr(eval_mod, "legal_frames", lambda media, video: legal)
     monkeypatch.setattr(eval_mod, "decoded_frames", lambda media, pts, legal, c: legal[:2])
@@ -708,7 +708,7 @@ def stub_cli(monkeypatch, tmp_path, score_video, *flags):
     return output
 
 
-def failed(*_):
+def failed(*_, **__):
     raise RuntimeError("decoder failed")
 
 
@@ -740,7 +740,7 @@ def test_cli_failure_writes_fixed_denominator_report_then_exits(monkeypatch, tmp
 def test_compiled_flow_wraps_the_reference_scoring(monkeypatch, tmp_path, capsys):
     original, seen = geometry._flow, []
 
-    def score(*_):
+    def score(*_, **__):
         seen.append(geometry._flow is not original)
         failed()
 

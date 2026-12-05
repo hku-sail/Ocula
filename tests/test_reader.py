@@ -134,6 +134,7 @@ def test_the_contract_holds_the_sensor_a_run_that_loads_it_compares():
     [
         {"trajectory_labels": "ledger.jsonl"},
         {"trajectory_random_probability": 0.2},
+        {"initial_read": "center_warp"},
     ],
 )
 def test_invalid_configurations_are_rejected(kwargs):

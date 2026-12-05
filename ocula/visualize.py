@@ -251,6 +251,11 @@ def render_comparison_frames(
 ) -> list[Image.Image]:
     """Render every observed step of a VideoRepresentation or GazeOutput as 3-panel frames."""
     rep = source.representation if isinstance(source, GazeOutput) else source
+    if rep.observations and not rep.frames:
+        raise ValueError(
+            "representation keeps no source frames to visualize; observe the video with "
+            "observe(..., keep_frames=True)"
+        )
     if not rep.observations or len(rep.observations) != len(rep.frames):
         raise ValueError("representation has no visual observations or frames to visualize")
     rendered: list[Image.Image] = []

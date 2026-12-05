@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Summarize scripts/profile_efficiency.py profiles for the paper's efficiency table. Per read:
 the mean over the sample's questions of each question's median over the timed rounds, with a 95%
 interval from the set-stratified bootstrap of configs/eval/efficiency.yaml, and its ratio to the
@@ -108,8 +107,13 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("panels", nargs="+", type=Path, help="profile directories, one per panel")
-    parser.add_argument("--config", type=Path, default=Path("configs/eval/efficiency.yaml"))
-    parser.add_argument("--out", type=Path)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("configs/eval/efficiency.yaml"),
+        help="the cost protocol YAML (statistics and anchor)",
+    )
+    parser.add_argument("--out", type=Path, help="also write the summary to this JSON file")
     args = parser.parse_args()
     config = load_yaml(args.config)
     result = {str(p): summary(p, config["statistics"], config["anchor"]) for p in args.panels}

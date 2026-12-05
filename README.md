@@ -39,6 +39,85 @@ Human vision builds a rich understanding of the world by gathering detail as we 
 
 At each step $t$, an observation consists of two temporally ordered frames $I_t = (I_{t,1}, I_{t,2})$. Before encoding, the warp $\mathcal{W}$ maps a regular `64`-patch grid to source coordinates using a boundary-preserving Moser-type density flow under a Cauchy density profile centered at the gaze point $g_t \in [0, 1]^2$, concentrating samples near the gaze while retaining full-frame coverage. A single pass through the LoRA-adapted Qwen3-VL visual encoder (`55.5 GFLOPs`) supplies intermediate features $F_t$ (from ViT blocks 8 and 14) for a `2.72M`-parameter recurrent gaze predictor (`0.9 ms`) to select the next gaze point $g_{t+1}$, while its `2×2`-merged visual outputs $Z_t$ (`16` tokens per pair) accumulate into a question-independent video representation $\mathcal{V}_T$ reused by the frozen language model across queries. Architectural and CUDA Graph runtime details are in [docs/architecture.md](docs/architecture.md).
 
+## Install
+
+Ocula requires **Python >= 3.11** and **PyTorch >= 2.8** (tested with CUDA 12.8, PyTorch `2.8.0`, and Transformers `4.57.6`):
+
+```bash
+git clone https://github.com/hku-sail/Ocula.git && cd Ocula
+conda create -n ocula python=3.11 -y && conda activate ocula
+pip install -r requirements.txt
+pip install -e .
+```
+
+For manifest builders, tests, and optional W&B logging: `pip install -e ".[dev,data,wandb]"`.
+
+Install from this checkout in editable mode, as above: the CLI entry points (`python -m scripts.<name>`) and the YAML files under `configs/` are used from the repository root.
+
+Inference expects a CUDA GPU; CPU execution (`device="cpu"`, which selects the `reference` runtime) is intended for tests. The first `from_pretrained` call downloads the pinned base model and the Ocula weights: `16.34 GiB` (14 files) plus about `78 MiB` for `8B`, which peaks at `16.58 GiB` of allocated GPU memory (NVIDIA L40S, `bfloat16`, `fast` runtime); `8.28 GiB` (12 files) plus about `65 MiB` for `4B`, which fits on `12`–`16 GiB` GPUs.
+
+## Quick Start
+
+### Python API
+
+`OculaPipeline.from_pretrained` automatically downloads the pinned Qwen3-VL base model and the Ocula weights. Call `observe()` once per video without a question, then reuse the resulting representation across multiple-choice and open-ended queries:
+
+```python
+from ocula import OculaPipeline
+
+pipe = OculaPipeline.from_pretrained("Ocula-ASP/Ocula-Qwen3-VL-8B")
+rep = pipe.observe("assets/demo.mp4")  # question-independent acquisition
+
+mcq = pipe.ask(
+    rep,
+    "What sequence of actions follows after the man laughs?",
+    options=[
+        "A. The blonde woman lowers her head, and the man looks up to the upper left",
+        "B. The man stops strumming, and the blonde woman looks directly at the camera",
+        "C. The man turns his gaze to the guitar, and the black-haired girl speaks",
+        "D. The black-haired girl laughs, and the man stops playing guitar",
+    ],
+)
+print(mcq.answer)  # -> A
+
+open_ended = pipe.ask(rep, "Where are the three people sitting?", max_new_tokens=96)
+print(open_ended.answer)
+```
+
+Pass `"Ocula-ASP/Ocula-Qwen3-VL-4B"` to load the 4B model; the aliases `"8B"` and `"4B"` also work. `rep.fixations` holds the question-independent gaze trajectory, one step per frame pair, with the gaze point in normalized source-frame coordinates:
+
+```python
+for step in rep.fixations[:4]:
+    x, y = step.fixation  # (0.5, 0.5) is the frame center
+    print(f"t={step.time:.1f}s gaze=({x:.2f}, {y:.2f}) episode_start={step.reset}")
+```
+
+### Demo CLI
+
+Run inference and export a three-panel (`source` / `uniform` / `Ocula`) comparison GIF or MP4 on the bundled `assets/demo.mp4` clip or your own video:
+
+```bash
+python -m scripts.demo --model 8B --video assets/demo.mp4 \
+  --question "What sequence of actions follows after the man laughs?" \
+  --options "A. The blonde woman lowers her head, and the man looks up to the upper left" \
+            "B. The man stops strumming, and the blonde woman looks directly at the camera" \
+            "C. The man turns his gaze to the guitar, and the black-haired girl speaks" \
+            "D. The black-haired girl laughs, and the man stops playing guitar" \
+  --out-gif outputs/demo.gif --out-json outputs/answer.json --panel-width 350 --fps 10
+
+python -m scripts.demo --model 8B --video assets/demo.mp4 \
+  --question "Where are the three people sitting?" --max-new-tokens 96
+```
+
+## Model Zoo & Training Data
+
+| Model | Base Backbone | Gaze Predictor | Weights | License |
+| --- | --- | ---: | --- | --- |
+| `Ocula-Qwen3-VL-8B` | `Qwen/Qwen3-VL-8B-Instruct` | 2.72M | [Ocula-ASP/Ocula-Qwen3-VL-8B](https://huggingface.co/Ocula-ASP/Ocula-Qwen3-VL-8B) | Apache-2.0 |
+| `Ocula-Qwen3-VL-4B` | `Qwen/Qwen3-VL-4B-Instruct` | 2.59M | [Ocula-ASP/Ocula-Qwen3-VL-4B](https://huggingface.co/Ocula-ASP/Ocula-Qwen3-VL-4B) | Apache-2.0 |
+
+Each checkpoint repository provides `vision_lora.pt` (Stage-1 rank-32 LoRA on every visual block and merger: 27 blocks for `8B`, 24 for `4B`) and `predictor.pt` (Stage-2 recurrent gaze predictor); `from_pretrained` also loads a local directory with these two files, such as your own trained checkpoints. Two-stage training annotations—`142,108` Stage-1 multiple-choice questions on `13,091` clips and `388,173` Stage-2 ranked teacher gaze decisions across `9,003` clips (`8,998` source videos disjoint from Core8)—are hosted at [Ocula-ASP/Ocula-Train](https://huggingface.co/datasets/Ocula-ASP/Ocula-Train) under CC BY-NC 4.0.
+
 ## Results & Efficiency
 
 We evaluate Ocula across **8 video QA benchmarks** (`39,141` multiple-choice questions on `12,993` clips). Acquisition is question-independent: a video representation is acquired once per clip (`64` nominal input patches and `16` LLM visual tokens per frame pair at $\alpha = 0.43$, `0.6 s` nominal pair interval) and reused for all questions on that clip.
@@ -75,6 +154,22 @@ At `1/4` the visual patches, Ocula comes within `0.52` percentage points of `4×
 
 Ocula outperforms `Center` on **all 8** benchmarks, `Random` on **7 of 8**, and `Uniform` on **6 of 8** (`+6.31` percentage points on Perception Test, and `+9.50` over `Center` on MME-VideoOCR text grounding).
 
+<details>
+<summary><b>Results with Ocula-Qwen3-VL-4B</b> (paper Table C.5)</summary>
+
+<br />
+
+Video QA accuracy (%) with the Qwen3-VL-4B backbone at the same 64-patch budget. `Uniform` uses the pretrained weights; `Center`, `Random`, and `Ocula` share the adapted visual encoder and warp ([paper, Appendix C.4](https://arxiv.org/html/2612.02359v1#A3.SS4)):
+
+| Method | HRVideoBench | MME-VideoOCR | Perception Test | TOMATO | MotionBench | TempCompass | NExT-QA | Video-MME |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Uniform | 47.00 | 43.06 | 59.60 | 28.77 | 51.73 | **68.29** | 75.54 | 60.48 |
+| Center | 47.50 | 43.06 | 65.02 | 32.14 | 56.21 | 67.34 | 78.11 | 60.15 |
+| Random | 46.50 | 42.93 | 65.71 | 32.01 | 55.99 | 66.84 | 77.86 | 60.19 |
+| **Ocula (Ours)** | **48.00** | **43.75** | **66.77** | **33.69** | **56.29** | 67.34 | **78.81** | **60.59** |
+
+</details>
+
 ### Visual Computation & Latency (Table 3)
 
 Measured on one NVIDIA RTX 4090 (`bfloat16`, batch size 1, excluding video decoding). `Patches`, `GFLOPs`, `Vision`, and `Selector` are per frame pair; `Answer` is per question:
@@ -93,74 +188,7 @@ Measured on one NVIDIA RTX 4090 (`bfloat16`, batch size 1, excluding video decod
 
 Ocula uses **75.5% fewer visual FLOPs** per frame pair than dense encoding and token pruning (`55.5` vs. `226.7 GFLOPs`), adds `0.9 ms` for recurrent gaze prediction, and answers each question `2.5×` faster than Dense Uniform (`141` vs. `355 ms`). Evaluation and profiling commands are in [docs/reproduction.md](docs/reproduction.md).
 
-## Install
-
-Ocula requires **Python >= 3.11** and **PyTorch >= 2.8** (tested with CUDA 12.8, PyTorch `2.8.0`, and Transformers `4.57.6`):
-
-```bash
-git clone https://github.com/hku-sail/Ocula.git && cd Ocula
-conda create -n ocula python=3.11 -y && conda activate ocula
-pip install -r requirements.txt
-pip install -e .
-```
-
-For manifest builders, tests, and optional W&B logging: `pip install -e ".[dev,data,wandb]"`.
-
-## Quick Start
-
-### Python API
-
-`OculaPipeline.from_pretrained` automatically downloads and verifies the pinned Qwen3-VL base model and Ocula weights. Call `observe()` once per video without a question, then reuse the resulting representation across multiple-choice and open-ended queries:
-
-```python
-from ocula import OculaPipeline
-
-pipe = OculaPipeline.from_pretrained("Ocula-ASP/Ocula-Qwen3-VL-8B")
-rep = pipe.observe("assets/demo.mp4")  # question-independent acquisition
-
-mcq = pipe.ask(
-    rep,
-    "What sequence of actions follows after the man laughs?",
-    options=[
-        "A. The blonde woman lowers her head, and the man looks up to the upper left",
-        "B. The man stops strumming, and the blonde woman looks directly at the camera",
-        "C. The man turns his gaze to the guitar, and the black-haired girl speaks",
-        "D. The black-haired girl laughs, and the man stops playing guitar",
-    ],
-)
-print(mcq.answer)  # -> A
-
-open_ended = pipe.ask(rep, "Where are the three people sitting?", max_new_tokens=96)
-print(open_ended.answer)
-```
-
-### Demo CLI
-
-Run inference and export a three-panel (`source` / `uniform` / `Ocula`) comparison GIF or MP4 on the bundled `assets/demo.mp4` clip or your own video:
-
-```bash
-python -m scripts.demo --model 8B --video assets/demo.mp4 \
-  --question "What sequence of actions follows after the man laughs?" \
-  --options "A. The blonde woman lowers her head, and the man looks up to the upper left" \
-            "B. The man stops strumming, and the blonde woman looks directly at the camera" \
-            "C. The man turns his gaze to the guitar, and the black-haired girl speaks" \
-            "D. The black-haired girl laughs, and the man stops playing guitar" \
-  --out-gif outputs/demo.gif --out-json outputs/answer.json --panel-width 350 --fps 10
-
-python -m scripts.demo --model 8B --video assets/demo.mp4 \
-  --question "Where are the three people sitting?" --max-new-tokens 96
-```
-
-## Model Zoo & Training Data
-
-| Model | Base Backbone | Gaze Predictor | Weights | License |
-| --- | --- | ---: | --- | --- |
-| `Ocula-Qwen3-VL-8B` | `Qwen/Qwen3-VL-8B-Instruct` | 2.72M | [Ocula-ASP/Ocula-Qwen3-VL-8B](https://huggingface.co/Ocula-ASP/Ocula-Qwen3-VL-8B) | Apache-2.0 |
-| `Ocula-Qwen3-VL-4B` | `Qwen/Qwen3-VL-4B-Instruct` | 2.59M | [Ocula-ASP/Ocula-Qwen3-VL-4B](https://huggingface.co/Ocula-ASP/Ocula-Qwen3-VL-4B) | Apache-2.0 |
-
-Each checkpoint repository provides `vision_lora.pt` (Stage-1 rank-32 LoRA on all 27 visual blocks and mergers) and `predictor.pt` (Stage-2 recurrent gaze predictor), verified by SHA-256 on load. Two-stage training annotations—comprising `16,577` Stage-1 VQA clips and `388,173` Stage-2 ranked teacher gaze decisions across `9,003` clips (`8,998` source videos disjoint from Core8)—are hosted at [Ocula-ASP/Ocula-Train](https://huggingface.co/datasets/Ocula-ASP/Ocula-Train) under CC BY-NC 4.0.
-
-Further guides: [Benchmark Reproduction](docs/reproduction.md) · [Two-Stage Training](docs/training.md) · [Architecture & Runtime](docs/architecture.md) · [Offline Gaze Teacher Protocol](configs/teacher/README.md).
+Further guides: [Benchmark Reproduction](docs/reproduction.md) · [Two-Stage Training](docs/training.md) · [Architecture & Runtime](docs/architecture.md) · [Offline Gaze Teacher Protocol](configs/teacher/README.md) · [Development & Tests](docs/architecture.md#6-development--tests).
 
 ## License
 

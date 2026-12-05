@@ -15,7 +15,7 @@ import math
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 import torch
 
@@ -37,13 +37,18 @@ from ocula.models.qwen3 import (
     weights_identity,
 )
 from ocula.models.tower import FoveatedTower
-from ocula.rollout import AcquisitionLoop
+from ocula.rollout import DECODE_MODES, INITIAL_READS, AcquisitionLoop
 from ocula.training.predictor_eval import (
     PredictorDev,
     evaluate_predictor_dev,
     load_predictor_dev,
 )
-from ocula.training.predictor_loss import load_candidates, mirror_candidates, pair_episode
+from ocula.training.predictor_loss import (
+    ROUTING_TARGETS,
+    load_candidates,
+    mirror_candidates,
+    pair_episode,
+)
 from ocula.utils import (
     StopRequest,
     any_rank,
@@ -61,6 +66,9 @@ from ocula.utils import (
     wandb_log,
     wandb_run,
 )
+
+if TYPE_CHECKING:
+    from transformers import Qwen3VLForConditionalGeneration
 
 CHECKPOINT_KIND = "ocula_predictor_v1"
 WINDOW_CYCLE_VERSION = "window_cycle_v1"
@@ -131,6 +139,15 @@ class PredictorConfig:
     def __post_init__(self) -> None:
         self.sources, self.prior = tuple(self.sources), tuple(self.prior)
         self.retain_steps, self.tap_blocks = tuple(self.retain_steps), tuple(self.tap_blocks)
+        for name, allowed in (
+            ("candidate_objective", ("c1", "ranked_set")),
+            ("rollout_mode", DECODE_MODES),
+            ("initial_read", INITIAL_READS),
+            ("window_sampling", ("random", "cycle")),
+            ("sft_routing_target", ROUTING_TARGETS),
+        ):
+            if getattr(self, name) not in allowed:
+                raise ValueError(f"{name} must be one of {allowed}, got {getattr(self, name)!r}")
         if self.hflip and self.prior[0] != 0.5:
             raise ValueError("hflip mirrors the first fixation: the prior must be centred in x")
         if (self.pair_teacher_forcing_final is None) != (not self.pair_teacher_forcing_decay_steps):
@@ -272,7 +289,7 @@ def build_predictor(config: PredictorConfig, device: torch.device) -> Acquisitio
     )
 
 
-def _read_checkpoint(path: Path | str) -> dict:
+def read_checkpoint(path: Path | str) -> dict:
     """Read a released or locally trained Predictor checkpoint on CPU."""
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(payload, dict) or payload.get("kind") != CHECKPOINT_KIND:
@@ -317,13 +334,13 @@ def _load_checked_state(loop: AcquisitionLoop, payload: dict, path: Path | str) 
 
 def load_checkpoint(loop: AcquisitionLoop, path: Path | str) -> dict:
     """Load predictor weights trained under exactly this loop's contract."""
-    payload = _read_checkpoint(path)
+    payload = read_checkpoint(path)
     return _load_checked_state(loop, payload, path)
 
 
 def loop_from_checkpoint(
     path: Path | str,
-    model,
+    model: Qwen3VLForConditionalGeneration,
     tower: FoveatedTower,
     *,
     weights_id: str,
@@ -331,7 +348,7 @@ def loop_from_checkpoint(
 ) -> tuple[AcquisitionLoop, dict]:
     """(loop, payload): the AcquisitionLoop a checkpoint's contract describes, reading through
     `model` (with its merged adapter, if any) and `tower`, loaded and verified once."""
-    payload = _read_checkpoint(path)
+    payload = read_checkpoint(path)
     contract = payload["contract"]
     encoder = contract["encoder"]
     decoder = contract.get("training_decoder", {})

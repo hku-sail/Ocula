@@ -2,8 +2,10 @@
 
 Ocula trains the visual encoder and recurrent gaze predictor in two sequential stages while keeping the Qwen3-VL language model frozen throughout:
 
-1. **Stage 1 — Visual LoRA Reader (`scripts/train_reader.py`)**: adapts all 27 Qwen3-VL visual blocks and DeepStack mergers to foveated inputs using rank-32 LoRA (`lora_alpha = 64`, giving a scale of 2) and multiple-choice video QA at $\alpha \in \{0.43, 0.60\}$.
+1. **Stage 1 — Visual LoRA Reader (`scripts/train_reader.py`)**: adapts every Qwen3-VL visual block (27 on `8B`, 24 on `4B`) and the DeepStack mergers to foveated inputs using rank-32 LoRA (`lora_alpha = 64`, giving a scale of 2) and multiple-choice video QA at $\alpha \in \{0.43, 0.60\}$.
 2. **Stage 2 — Recurrent Gaze Predictor (`scripts/train_predictor.py`)**: freezes the adapted visual encoder and trains `GazePredictor` (`2.72M` parameters on `8B`, `2.59M` on `4B`) on offline ranked teacher candidates along closed-loop native-pair episodes, decaying teacher forcing linearly to zero.
+
+Both stages of the paper's `8B` model ran on four NVIDIA L20X GPUs ([paper, Appendix A.4](https://arxiv.org/html/2612.02359v1#A1.SS4)).
 
 ---
 
@@ -17,11 +19,8 @@ Sanitized, re-signed Stage-1 and Stage-2 manifests, execution placement ledgers,
 # Download the official Ocula-Train annotation bundle
 hf download Ocula-ASP/Ocula-Train --repo-type dataset --local-dir data/ocula_train
 
-# Verify checksums before unpacking
-(cd data/ocula_train && sha256sum -c SHA256SUMS)
-
 # Decompress all .zst manifests, placements, and teacher labels in place (requires zstd)
-find data/ocula_train -name "*.zst" -exec zstd -d --rm {} +
+find data/ocula_train -name "*.zst" -exec zstd -d --keep {} +
 ```
 
 After decompression, the directory layout is:
@@ -105,6 +104,8 @@ Both training stages consume acquisition manifests sampled on the stride-one `0.
    ```
 
 ### 2.2 Generating Teacher Labels (`scripts/label_teacher.py`)
+
+The Stage-2 labels released in `Ocula-Train` were produced with GPT-6.1-Sol as the offline teacher ([paper, Appendix A.3](https://arxiv.org/html/2612.02359v1#A1.SS3)). The commands below run the same protocol against any OpenAI-compatible endpoint.
 
 Stage-2 supervision comes from an offline multimodal teacher that ranks 1–3 evidence-bearing source coordinates for the next frame pair using strictly causal history (up to 3 frames at `pts <= current_time_seconds`, capped at `768 px` long side, plus one `16,384`-pixel uniform coarse reference of the latest frame — zero future frames, questions, or student trajectories). See [`configs/teacher/README.md`](../configs/teacher/README.md) for the exact prompt (`configs/teacher/prompt.txt`) and JSON Schema (`configs/teacher/schema.json`).
 
@@ -234,11 +235,13 @@ torchrun --nproc_per_node=4 -m scripts.train_predictor \
 
 `runs/predictor/` records `step0010000.pt` (plus retained milestones `2500`, `5000`, `7500`), autonomous DEV evaluations under `runs/predictor/eval/step*.json`, `last.pt`, `config.json`, and `status.json`. Every Predictor checkpoint embeds the SHA-256 `weights_identity` of the base Qwen3-VL snapshot and the `vision_lora_id` SHA-256 of the Stage-1 adapter in `contract["encoder"]`.
 
+To run your checkpoints with `OculaPipeline.from_pretrained(path)` or `python -m scripts.demo --model path`, put the Stage-1 adapter and the chosen Predictor checkpoint in one directory as `vision_lora.pt` and `predictor.pt`. Pass the base model as `base_model=...` (`--base-model`), or name it in an optional `path/config.json` as `{"base_model": ..., "base_revision": ...}`; otherwise the pipeline downloads the official Qwen3-VL-8B or 4B base that matches the predictor's width.
+
 ---
 
 ## 5. Adapting Other Backbones (e.g., `Qwen3-VL-4B-Instruct`)
 
-Both `Qwen3-VL-8B-Instruct` and `Qwen3-VL-4B-Instruct` use a 27-block vision tower with $2 \times 2$ spatial merging and DeepStack outputs, differing in vision hidden width (`1,152` on `8B` vs. `1,024` on `4B`). To train the lightweight `4B` variant:
+`Qwen3-VL-8B-Instruct` and `Qwen3-VL-4B-Instruct` share the same visual interface ($2 \times 2$ spatial merging and three DeepStack outputs) but differ in tower size: `8B` has 27 vision blocks of width `1,152` (DeepStack at blocks `[8, 16, 24]`), while `4B` has 24 blocks of width `1,024` (DeepStack at blocks `[5, 11, 17]`). The gaze predictor taps blocks 14 and 8 on both. To train the lightweight `4B` variant:
 
 1. Point Stage 1 to the pinned `4B` base snapshot (`ebb281ec70b05090aa6165b016eac8ec08e71b17`):
    ```bash

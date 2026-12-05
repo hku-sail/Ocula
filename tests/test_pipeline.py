@@ -1,8 +1,9 @@
-"""OculaPipeline release identity checks, question-agnostic observation reuse, exact MCQ parity
+"""OculaPipeline checkpoint loading, question-independent observation reuse, exact MCQ parity
 with scripts/evaluate.py, and cached open-ended generation parity with full visual recomputation."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,14 +21,17 @@ from ocula.models.tower import FoveatedTower
 from ocula.rollout import AcquisitionLoop
 from ocula.training.predictor import CHECKPOINT_KIND
 from ocula.utils import atomic_save, file_hash
+from ocula.visualize import export_comparison
 from scripts import evaluate
 from tests.fakes import pairs, write_video
 
 
-def _make_base_dir(root: Path, files: tuple[str, ...], tag: str) -> Path:
+def _make_base_dir(root: Path, files: tuple[str, ...], tag: str, config) -> Path:
+    """Stand-in base files tagged by `tag`, with the tiny model's real config.json."""
     root.mkdir(parents=True, exist_ok=True)
     for name in files:
         (root / name).write_text(f"{tag}:{name}\n", encoding="utf-8")
+    config.to_json_file(root / "config.json")
     return root
 
 
@@ -36,18 +40,19 @@ def _make_tiny_package(
     tiny_qwen,
     *,
     tag: str,
-    base_files: tuple[str, ...],
+    base_files: tuple[str, ...] = ("model.safetensors",),
     override_lora_base_id: str | None = None,
     processor_dir: Path | None = None,
 ):
     model, _processor = tiny_qwen
-    base_dir = _make_base_dir(tmp_path / f"base_{tag}", base_files, tag)
+    base_dir = _make_base_dir(tmp_path / f"base_{tag}", base_files, tag, model.config)
     if processor_dir is not None:
         from tests.conftest import PROCESSOR_FILES
 
         for name in PROCESSOR_FILES:
-            (base_dir / name).unlink()
-            (base_dir / name).symlink_to((processor_dir / name).resolve())
+            if name != "config.json":  # the tiny model's own config stays
+                (base_dir / name).unlink()
+                (base_dir / name).symlink_to((processor_dir / name).resolve())
     base_id = weights_identity(base_dir)
     add_vision_lora(model, rank=2, alpha=4)
     pkg_dir = tmp_path / f"pkg_{tag}"
@@ -86,8 +91,27 @@ def _make_tiny_package(
         lora_path=lora_path,
         pred_path=pred_path,
         lora_sha=lora_sha,
-        pred_sha=file_hash(pred_path),
     )
+
+
+def _narrow_base(root: Path, width: int = 24) -> Path:
+    """A base whose vision tower is too narrow for the tiny predictor, as the 4B base (1024 wide)
+    is for the 8B predictor (2 taps of 1152)."""
+    root.mkdir(parents=True)
+    (root / "config.json").write_text(json.dumps({"vision_config": {"hidden_size": width}}))
+    return root
+
+
+def _tiny_loader(tiny_qwen, loaded: list[Path]):
+    """A load_qwen3 stand-in that records the base directory it is given."""
+    from transformers import Qwen3VLForConditionalGeneration
+
+    def load(weights, device):
+        loaded.append(Path(weights))
+        model = Qwen3VLForConditionalGeneration(tiny_qwen[0].config).float().eval()
+        return model, tiny_qwen[1]
+
+    return load
 
 
 def test_package_exports_and_official_release_metadata():
@@ -101,10 +125,20 @@ def test_package_exports_and_official_release_metadata():
     assert rel_8b.base_model == "Qwen/Qwen3-VL-8B-Instruct" and len(rel_8b.base_files) == 14
     assert rel_4b.base_model == "Qwen/Qwen3-VL-4B-Instruct" and len(rel_4b.base_files) == 12
     assert rel_8b.base_revision != rel_4b.base_revision
-    assert rel_8b.base_identity != rel_4b.base_identity
 
 
-def test_from_pretrained_identifies_8b_4b_and_rejects_mismatches(tmp_path, tiny_qwen, monkeypatch):
+def test_from_pretrained_without_cuda_fails_before_any_download(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(pl, "_snapshot_download", lambda **_: pytest.fail("must not download"))
+    with pytest.raises(RuntimeError, match="CUDA"):
+        OculaPipeline.from_pretrained("8B")
+    with pytest.raises(RuntimeError, match="CUDA"):
+        OculaPipeline.from_pretrained("4B", device=torch.device("cuda"), runtime="fast")
+
+
+def test_from_pretrained_loads_official_releases_and_rejects_mismatches(
+    tmp_path, tiny_qwen, monkeypatch
+):
     spec_8b = pl.OFFICIAL_RELEASES["Ocula-ASP/Ocula-Qwen3-VL-8B"]
     spec_4b = pl.OFFICIAL_RELEASES["Ocula-ASP/Ocula-Qwen3-VL-4B"]
     pkg_8b = _make_tiny_package(tmp_path, tiny_qwen, tag="8b", base_files=spec_8b.base_files)
@@ -118,124 +152,70 @@ def test_from_pretrained_identifies_8b_4b_and_rejects_mismatches(tmp_path, tiny_
         tag="4b",
         base_files=spec_4b.base_files,
     )
-
-    fake_releases = {
-        "Ocula-ASP/Ocula-Qwen3-VL-8B": replace(
-            spec_8b,
-            base_identity=pkg_8b["base_id"],
-            vision_lora_sha256=pkg_8b["lora_sha"],
-            predictor_sha256=pkg_8b["pred_sha"],
-        ),
-        "Ocula-ASP/Ocula-Qwen3-VL-4B": replace(
-            spec_4b,
-            base_identity=pkg_4b["base_id"],
-            vision_lora_sha256=pkg_4b["lora_sha"],
-            predictor_sha256=pkg_4b["pred_sha"],
-        ),
-    }
-    monkeypatch.setattr(pl, "OFFICIAL_RELEASES", fake_releases)
-
-    resolved_8b, _, _ = pl.resolve_release(pkg_8b["pkg_dir"])
-    resolved_4b, _, _ = pl.resolve_release(pkg_4b["pkg_dir"])
-    assert resolved_8b.repo_id == "Ocula-ASP/Ocula-Qwen3-VL-8B"
-    assert resolved_4b.repo_id == "Ocula-ASP/Ocula-Qwen3-VL-4B"
+    narrow = _narrow_base(tmp_path / "narrow")
+    monkeypatch.setattr(pl, "_snapshot_download", lambda **_: pytest.fail("must not download"))
+    monkeypatch.setattr(pl, "load_qwen3", lambda *_: pytest.fail("must not load a base"))
 
     renamed = tmp_path / "renamed"
     renamed.mkdir()
     (renamed / "vision_lora.pt").symlink_to(pkg_4b["lora_path"])
     (renamed / "step0010000.pt").symlink_to(pkg_4b["pred_path"])
     with pytest.raises(FileNotFoundError, match=r"predictor\.pt"):
-        pl.resolve_release(renamed)
+        OculaPipeline.from_pretrained(renamed, device="cpu")
 
-    # Mix-and-match (8B LoRA + 4B Predictor) must fail loudly.
+    # Mix-and-match (8B LoRA + 4B Predictor) fails on the checkpoints' own records.
     mixed_dir = tmp_path / "mixed"
     mixed_dir.mkdir()
     (mixed_dir / "vision_lora.pt").write_bytes(pkg_8b["lora_path"].read_bytes())
     (mixed_dir / "predictor.pt").write_bytes(pkg_4b["pred_path"].read_bytes())
-    with pytest.raises(ValueError, match="mismatched Ocula weights"):
-        pl.resolve_release(mixed_dir)
+    with pytest.raises(ValueError, match="another vision adapter"):
+        OculaPipeline.from_pretrained(mixed_dir, base_model=pkg_4b["base_dir"], device="cpu")
 
-    # Unrecognized local pair must fail.
-    unknown_dir = tmp_path / "unknown"
-    unknown_dir.mkdir()
-    (unknown_dir / "vision_lora.pt").write_bytes(b"unknown-lora")
-    (unknown_dir / "predictor.pt").write_bytes(b"unknown-pred")
-    with pytest.raises(ValueError, match="unrecognized Ocula checkpoint pair"):
-        pl.resolve_release(unknown_dir)
-
-    # Conflicting explicit base_model or base_revision must fail before any download.
-    with pytest.raises(ValueError, match="requires base_model"):
-        pl.resolve_release(pkg_8b["pkg_dir"], base_model="Qwen/Qwen3-VL-4B-Instruct")
-    with pytest.raises(ValueError, match="requires base_revision"):
-        pl.resolve_release(pkg_4b["pkg_dir"], base_revision=spec_8b.base_revision)
+    # A base whose vision tower cannot feed the predictor fails on its config alone.
+    with pytest.raises(ValueError, match="24-wide vision tower"):
+        OculaPipeline.from_pretrained(pkg_8b["pkg_dir"], base_model=narrow, device="cpu")
     with pytest.raises(ValueError, match="unknown Ocula release"):
-        pl.resolve_release("Ocula-ASP/Ocula-Unknown")
-
+        OculaPipeline.from_pretrained("Ocula-ASP/Ocula-Unknown", device="cpu")
     # CPU + runtime='fast' fails before any download or weight load.
-    monkeypatch.setattr(pl, "_snapshot_download", lambda **_: pytest.fail("must not download"))
     with pytest.raises(ValueError, match="requires CUDA"):
         OculaPipeline.from_pretrained(pkg_8b["pkg_dir"], device="cpu", runtime="fast")
 
-    # Base dir checks: missing file, extra identity file, and wrong digest all fail.
-    bad_base = tmp_path / "bad_base"
-    _make_base_dir(bad_base, spec_4b.base_files[:-1], "4b")
-    with pytest.raises(ValueError, match="missing base model files"):
-        pl.verify_base_dir(bad_base, fake_releases["Ocula-ASP/Ocula-Qwen3-VL-4B"])
-    extra_base = tmp_path / "extra_base"
-    _make_base_dir(extra_base, (*spec_4b.base_files, "extra.json"), "4b")
-    with pytest.raises(ValueError, match="unexpected identity files"):
-        pl.verify_base_dir(extra_base, fake_releases["Ocula-ASP/Ocula-Qwen3-VL-4B"])
-    corrupt_base = _make_base_dir(tmp_path / "corrupt_4b", spec_4b.base_files, "tampered")
-    with pytest.raises(ValueError, match="weights_identity"):
-        pl.verify_base_dir(corrupt_base, fake_releases["Ocula-ASP/Ocula-Qwen3-VL-4B"])
-    with pytest.raises(ValueError, match="missing base model files"):
-        pl.verify_base_dir(pkg_8b["base_dir"], fake_releases["Ocula-ASP/Ocula-Qwen3-VL-4B"])
-
-    # Full from_pretrained assembly via Hub snapshot_download with exact 12-file 4B allow_patterns.
-    downloads = []
+    # Hub releases: the release files, then the base's config alone, then its pinned files.
+    hub = {spec_8b.repo_id: pkg_8b["pkg_dir"], spec_4b.repo_id: pkg_4b["pkg_dir"]}
+    bases = {spec_4b.base_model: pkg_4b["base_dir"]}
+    downloads, loaded = [], []
 
     def fake_download(**kwargs):
         downloads.append(kwargs)
-        if kwargs["repo_id"] == "Ocula-ASP/Ocula-Qwen3-VL-4B":
-            hub_pkg = tmp_path / "hub_4b"
-            hub_pkg.mkdir(exist_ok=True)
-            (hub_pkg / "vision_lora.pt").write_bytes(pkg_4b["lora_path"].read_bytes())
-            (hub_pkg / "predictor.pt").write_bytes(pkg_4b["pred_path"].read_bytes())
-            return str(hub_pkg)
-        if kwargs["repo_id"] == "Ocula-ASP/Ocula-Qwen3-VL-8B":
-            hub_pkg = tmp_path / "hub_8b"
-            hub_pkg.mkdir(exist_ok=True)
-            (hub_pkg / "vision_lora.pt").write_bytes(pkg_8b["lora_path"].read_bytes())
-            (hub_pkg / "predictor.pt").write_bytes(pkg_8b["pred_path"].read_bytes())
-            return str(hub_pkg)
-        if kwargs["repo_id"] == "Qwen/Qwen3-VL-4B-Instruct":
-            return str(pkg_4b["base_dir"])
-        raise AssertionError(f"unexpected repo_id: {kwargs['repo_id']}")
+        return str({**hub, **bases}[kwargs["repo_id"]])
 
     monkeypatch.setattr(pl, "_snapshot_download", fake_download)
-    monkeypatch.setattr(
-        pl,
-        "load_qwen3",
-        lambda weights, device: (
-            Qwen3VLForConditionalGeneration(tiny_qwen[0].config).float().eval(),
-            tiny_qwen[1],
-        ),
-    )
+    monkeypatch.setattr(pl, "load_qwen3", _tiny_loader(tiny_qwen, loaded))
     pipe = OculaPipeline.from_pretrained(
         "Ocula-ASP/Ocula-Qwen3-VL-4B", device="cpu", runtime="reference"
     )
     assert pipe.runtime == "reference"
-    assert len(downloads) == 2
-    assert downloads[0]["allow_patterns"] == ["vision_lora.pt", "predictor.pt"]
-    assert downloads[1]["revision"] == spec_4b.base_revision
-    assert tuple(downloads[1]["allow_patterns"]) == spec_4b.base_files
-    assert len(downloads[1]["allow_patterns"]) == 12
+    assert loaded == [pkg_4b["base_dir"]]  # the snapshot itself, never hashed or copied
+    assert pipe.reader_identity == (pkg_4b["base_id"], pkg_4b["lora_sha"])
+    assert [d["repo_id"] for d in downloads] == [spec_4b.repo_id, *[spec_4b.base_model] * 2]
+    assert downloads[0]["allow_patterns"] == ["vision_lora.pt", "predictor.pt", "config.json"]
+    assert downloads[1]["allow_patterns"] == ["config.json"]
+    assert {downloads[1]["revision"], downloads[2]["revision"]} == {spec_4b.base_revision}
+    assert tuple(downloads[2]["allow_patterns"]) == spec_4b.base_files
+    assert len(downloads[2]["allow_patterns"]) == 12
 
-    # Shorthand "8B" and "4B" aliases resolve to canonical BixingWu/* Hub IDs.
-    alias_8b, _, _ = pl.resolve_release("8B")
-    alias_4b, _, _ = pl.resolve_release("4B")
-    assert alias_8b.repo_id == "Ocula-ASP/Ocula-Qwen3-VL-8B"
-    assert alias_4b.repo_id == "Ocula-ASP/Ocula-Qwen3-VL-4B"
+    # The 8B release over a too-narrow base stops before the base's weights are fetched.
+    bases[spec_4b.base_model] = narrow
+    downloads.clear()
+    with pytest.raises(ValueError, match="24-wide vision tower"):
+        OculaPipeline.from_pretrained("8B", base_model=spec_4b.base_model, device="cpu")
+    assert [d["allow_patterns"] for d in downloads[1:]] == [["config.json"]]
+    assert downloads[1]["revision"] == spec_4b.base_revision
+    assert loaded == [pkg_4b["base_dir"]]
+
+    # Shorthand "8B" and "4B" aliases resolve to the canonical Ocula-ASP/* Hub IDs.
+    assert pl.resolve_release("8B") == (spec_8b, pkg_8b["pkg_dir"])
+    assert pl.resolve_release("4b") == (spec_4b, pkg_4b["pkg_dir"])
 
 
 @pytest.mark.parametrize("repo_id", list(pl.OFFICIAL_RELEASES))
@@ -244,6 +224,7 @@ def test_offline_from_pretrained_uses_custom_hub_cache(tmp_path, tiny_qwen, monk
     from huggingface_hub.errors import OfflineModeIsEnabled
     from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
+    from ocula.models import lora, qwen3
     from tests.conftest import PROCESSOR
 
     def offline(*args, **kwargs):
@@ -254,13 +235,6 @@ def test_offline_from_pretrained_uses_custom_hub_cache(tmp_path, tiny_qwen, monk
     package = _make_tiny_package(
         tmp_path, tiny_qwen, tag="offline", base_files=spec.base_files, processor_dir=PROCESSOR
     )
-    spec = replace(
-        spec,
-        base_identity=package["base_id"],
-        vision_lora_sha256=package["lora_sha"],
-        predictor_sha256=package["pred_sha"],
-    )
-    monkeypatch.setattr(pl, "OFFICIAL_RELEASES", {repo_id: spec})
     cache = tmp_path / "nondefault"
     for repo, revision, source in (
         (repo_id, "1" * 40, package["pkg_dir"]),
@@ -272,19 +246,21 @@ def test_offline_from_pretrained_uses_custom_hub_cache(tmp_path, tiny_qwen, monk
         if repo == repo_id:
             (root / "refs").mkdir()
             (root / "refs/main").write_text(revision)
-    base = package["base_dir"]
-    (base / "chat_template.jinja").write_text("wrong template")
-    (base / "chat_templates").mkdir()
-    (base / "chat_templates/extra.jinja").write_text("unverified")
-    views = []
+    loaded, hashed = [], []
 
-    def load_tiny(view, device):
-        views.append(view)
-        assert {p.name for p in view.iterdir()} == set(spec.base_files)
+    def load_tiny(weights, device):
+        loaded.append(Path(weights))
         return Qwen3VLForConditionalGeneration(tiny_qwen[0].config), AutoProcessor.from_pretrained(
-            view, local_files_only=True
+            weights, local_files_only=True
         )
 
+    for module in (pl, lora, qwen3):
+
+        def recording(path, _hash=module.file_hash):
+            hashed.append(Path(path).name)
+            return _hash(path)
+
+        monkeypatch.setattr(module, "file_hash", recording)
     monkeypatch.setattr(pl, "load_qwen3", load_tiny)
     # Single-video loads may run on only one rank or use distinct per-rank local caches.
     monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
@@ -292,50 +268,75 @@ def test_offline_from_pretrained_uses_custom_hub_cache(tmp_path, tiny_qwen, monk
     with torch.inference_mode():
         pipe = OculaPipeline.from_pretrained(repo_id, cache_dir=cache, device="cpu")
     assert all(not p.is_inference() for p in pipe.loop.predictor.parameters())
-    assert pipe.runtime == "reference" and not views[-1].exists()
+    assert pipe.runtime == "reference"
+    # The cached base snapshot is loaded as it is; only the small adapter is ever hashed.
+    assert loaded[0].resolve() == package["base_dir"].resolve()
+    assert set(hashed) == {"vision_lora.pt"}
     assert pipe.reader.suffix_ids("What moves?")
-    with pytest.raises(ValueError, match="unexpected identity files"):
-        OculaPipeline.from_pretrained(repo_id, cache_dir=cache, base_model=base, device="cpu")
-    (base / "chat_template.jinja").unlink()
     local_pipe = OculaPipeline.from_pretrained(
-        repo_id, cache_dir=cache, base_model=base, device="cpu"
+        repo_id, cache_dir=cache, base_model=package["base_dir"], device="cpu"
     )
+    assert loaded[1] == package["base_dir"]
     assert local_pipe.reader.suffix_ids("What moves?") == pipe.reader.suffix_ids("What moves?")
-    (package["base_dir"] / spec.base_files[-1]).unlink()
-    with pytest.raises(ValueError, match="missing base model files"):
-        OculaPipeline.from_pretrained(repo_id, cache_dir=cache, device="cpu")
 
 
-def test_from_pretrained_rejects_bad_lora_base_identity(tmp_path, tiny_qwen, monkeypatch):
-    from transformers import Qwen3VLForConditionalGeneration
+def test_from_pretrained_loads_a_custom_local_checkpoint(tmp_path, tiny_qwen, monkeypatch):
+    package = _make_tiny_package(tmp_path, tiny_qwen, tag="custom")
+    run, base = package["pkg_dir"], package["base_dir"]
+    loaded = []
+    monkeypatch.setattr(pl, "_snapshot_download", lambda **_: pytest.fail("must not download"))
+    monkeypatch.setattr(pl, "load_qwen3", _tiny_loader(tiny_qwen, loaded))
 
+    # A training run's output: no config.json, and a predictor width no official base gives.
+    with pytest.raises(ValueError, match=r"pass base_model="):
+        OculaPipeline.from_pretrained(run, device="cpu")
+    assert not loaded
+    pipe = OculaPipeline.from_pretrained(run, base_model=base, device="cpu")
+    assert pipe.reader_identity == (package["base_id"], package["lora_sha"])
+    video = tmp_path / "clip.mp4"
+    write_video(video, frames=20, size=64)
+    out = pipe(video, "What moves?", options=["A. ball", "B. box"])
+    assert out.answer in ("A", "B") and out.fixations
+    (run / "config.json").write_text(json.dumps({"base_model": str(base)}))
+    OculaPipeline.from_pretrained(run, device="cpu")
+    assert loaded == [base, base]
+
+    # A Hub base named by config.json: official bases default to their pinned revision, others
+    # to the given revision with every file transformers reads.
     spec_4b = pl.OFFICIAL_RELEASES["Ocula-ASP/Ocula-Qwen3-VL-4B"]
-    fresh = Qwen3VLForConditionalGeneration(tiny_qwen[0].config).float().eval()
-    pkg = _make_tiny_package(
-        tmp_path,
-        (fresh, tiny_qwen[1]),
-        tag="bad_meta",
-        base_files=spec_4b.base_files,
-        override_lora_base_id="0" * 64,
-    )
-    fake_releases = {
-        "Ocula-ASP/Ocula-Qwen3-VL-4B": replace(
-            spec_4b,
-            base_identity=pkg["base_id"],
-            vision_lora_sha256=pkg["lora_sha"],
-            predictor_sha256=pkg["pred_sha"],
-        )
-    }
-    monkeypatch.setattr(pl, "OFFICIAL_RELEASES", fake_releases)
-    monkeypatch.setattr(
-        pl,
-        "load_qwen3",
-        lambda *_: (
-            Qwen3VLForConditionalGeneration(tiny_qwen[0].config).float().eval(),
-            tiny_qwen[1],
-        ),
-    )
-    with pytest.raises(ValueError, match="another base model"):
+    downloads = []
+
+    def fake_download(**kwargs):
+        downloads.append(kwargs)
+        return str(base)
+
+    monkeypatch.setattr(pl, "_snapshot_download", fake_download)
+    for manifest, revision, files in (
+        (dict(base_model=spec_4b.base_model), spec_4b.base_revision, list(spec_4b.base_files)),
+        (dict(base_model="lab/qwen3-vl-tuned", base_revision="v2"), "v2", list(pl._BASE_PATTERNS)),
+    ):
+        downloads.clear()
+        (run / "config.json").write_text(json.dumps(manifest))
+        OculaPipeline.from_pretrained(run, device="cpu")
+        assert [(d["repo_id"], d["revision"]) for d in downloads] == [
+            (manifest["base_model"], revision)
+        ] * 2
+        assert downloads[1]["allow_patterns"] == files
+
+    # Without base_model or config.json, an official predictor width names its official base.
+    (run / "config.json").unlink()
+    for width, spec in ((2304, "Ocula-ASP/Ocula-Qwen3-VL-8B"), (2048, spec_4b.repo_id)):
+        contract = dict(predictor=dict(feature_dim=width), encoder={})
+        base_model = pl.OFFICIAL_RELEASES[spec].base_model
+        assert pl._base_source(None, run, contract, None, None) == (base_model, None)
+
+
+def test_from_pretrained_rejects_an_adapter_trained_on_another_base(
+    tmp_path, tiny_qwen, monkeypatch
+):
+    pkg = _make_tiny_package(tmp_path, tiny_qwen, tag="bad_meta", override_lora_base_id="0" * 64)
+    monkeypatch.setattr(pl, "load_qwen3", lambda *_: pytest.fail("must not load a base"))
+    with pytest.raises(ValueError, match="different base models"):
         OculaPipeline.from_pretrained(
             pkg["pkg_dir"], base_model=pkg["base_dir"], device="cpu", runtime="reference"
         )
@@ -398,6 +399,27 @@ def test_observe_once_reuses_representation_with_zero_extra_vision_or_predictor_
         pipe.ask(rep, "Invalid?", options=[])
     with pytest.raises(ValueError, match="2 to 26"):
         pipe.ask(rep, "Invalid?", options=["A. single"])
+
+
+def test_observe_without_frames_answers_identically_and_refuses_to_visualize(
+    tmp_path, tiny_stack, tiny_predictor
+):
+    _, reader = tiny_stack
+    video = tmp_path / "clip.mp4"
+    write_video(video, frames=20, size=64)
+    pipe = OculaPipeline(
+        reader.model, reader.processor, tiny_predictor, frames="0.15s@64", episode_frames=2
+    )
+    full = pipe.observe(video)
+    lean = pipe.observe(video, keep_frames=False)
+    assert len(full.frames) == len(full.observations) == 3 and lean.frames == []
+    assert lean.fixations == full.fixations and lean.visual_tokens == full.visual_tokens
+    options = ["A. ball", "B. box"]
+    lean_out = pipe.ask(lean, "What moves?", options)
+    assert lean_out.option_logp_exact == pipe.ask(full, "What moves?", options).option_logp_exact
+    for source in (lean, lean_out):
+        with pytest.raises(ValueError, match=r"observe\(\.\.\., keep_frames=True\)"):
+            export_comparison(source)
 
 
 def test_fast_observation_cache_and_exception_restore(

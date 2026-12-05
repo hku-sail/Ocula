@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Profile streaming inference on the efficiency sample: synchronized latency per stage, FLOPs and
 peak memory of every read of one panel of configs/eval/efficiency.yaml, batch 1, one question at a
 time.
@@ -447,8 +446,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--panel", required=True, help="a panel of the cost protocol")
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--config", type=Path, default=Path("configs/eval/efficiency.yaml"))
+    parser.add_argument(
+        "--out", type=Path, required=True, help="the profile directory: one JSON per read"
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("configs/eval/efficiency.yaml"),
+        help="the cost protocol YAML",
+    )
     parser.add_argument("--weights", help="override the base Qwen3-VL weights path")
     parser.add_argument(
         "--sample", type=Path, help="local copy of the sample JSON pinned by sample_sha256"

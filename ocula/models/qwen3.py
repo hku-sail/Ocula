@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -24,6 +25,7 @@ from torch import Tensor, nn
 
 from ocula.models.geometry import AnyLayout, SensorConfig, render, sensor_layout
 from ocula.models.tower import FoveatedTower
+from ocula.utils import file_hash
 
 if TYPE_CHECKING:
     from transformers import (
@@ -66,13 +68,19 @@ def weights_identity(weights: Path | str, *, distributed: bool = True) -> str:
     distributed = distributed and torch.distributed.is_initialized()
     identity = [None]
     if not distributed or torch.distributed.get_rank() == 0:
-        digest = hashlib.sha256()
         suffixes = {".safetensors", ".json", ".txt", ".jinja", ".model"}
-        for path in sorted(Path(weights).iterdir()):
-            if path.is_file() and path.suffix in suffixes:
-                digest.update(path.name.encode() + b"\0")
-                with path.open("rb") as handle:
-                    digest.update(hashlib.file_digest(handle, "sha256").digest())
+        paths = [
+            path
+            for path in sorted(Path(weights).iterdir())
+            if path.is_file() and path.suffix in suffixes
+        ]
+        # hashlib releases the GIL, so the files are hashed in parallel and folded in name order.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            file_digests = list(pool.map(file_hash, paths))
+        digest = hashlib.sha256()
+        for path, file_digest in zip(paths, file_digests, strict=True):
+            digest.update(path.name.encode() + b"\0")
+            digest.update(bytes.fromhex(file_digest))
         identity = [digest.hexdigest()]
     if distributed:
         torch.distributed.broadcast_object_list(identity, src=0)

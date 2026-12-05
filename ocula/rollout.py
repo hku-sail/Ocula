@@ -26,6 +26,8 @@ from ocula.models.qwen3 import FoveatedEncoder, Observation
 
 RESET_VERSION = "centre_warp_reset_v1"
 IOR_VERSION = "ranked_ior_local_dwell_v1"
+DECODE_MODES = ("greedy", "ranked_ior")  # the most probable cell, or the ranked IOR decoder
+INITIAL_READS = ("uniform", "centre_warp")  # how each episode's first observation is read
 
 
 @dataclass
@@ -49,10 +51,12 @@ class Trajectory:
 
     @property
     def actions(self) -> list[Action]:
+        """The decision taken after each observation but the last."""
         return [cast(Action, step.action) for step in self.steps[:-1]]
 
     @property
     def encoder_calls(self) -> int:
+        """Tower passes made by the rollout: one per observation."""
         return len(self.observations)
 
 
@@ -82,6 +86,9 @@ class RankedIOR:
         *,
         target: Sequence[float] | Tensor | None = None,
     ) -> tuple[Action, bool]:
+        """(action, switched): the greedy decision or, when the last `dwell` reads all lie
+        within `radius` of it, the most probable cell whose centre and median both leave that
+        region. A forced `target` always wins; the executed point joins the history."""
         action = predictor.decide(out, state, target=target)
         switched = False
         if target is None and len(self.history) >= self.dwell:
@@ -130,6 +137,10 @@ class AcquisitionLoop(nn.Module):
         initial_read: str = "uniform",
     ) -> None:
         super().__init__()
+        if decode_mode not in DECODE_MODES:
+            raise ValueError(f"decode_mode must be one of {DECODE_MODES}, got {decode_mode!r}")
+        if initial_read not in INITIAL_READS:
+            raise ValueError(f"initial_read must be one of {INITIAL_READS}, got {initial_read!r}")
         self.predictor, self.encoder = predictor, encoder
         x, y = prior
         self.prior = (float(x), float(y))
@@ -158,6 +169,7 @@ class AcquisitionLoop(nn.Module):
 
     @property
     def initial_fovea(self) -> bool:
+        """Whether each episode's first observation is a centre warp rather than uniform."""
         return self.initial_read == "centre_warp"
 
     def initial_state(self) -> PredictorState:
@@ -188,6 +200,10 @@ class AcquisitionLoop(nn.Module):
         )
 
     def initial_decoder(self, mode: str) -> RankedIOR | None:
+        """The decoder an episode in `mode` starts with: None for greedy, or a fresh RankedIOR
+        that has already seen a centre-warp first read."""
+        if mode not in DECODE_MODES:
+            raise ValueError(f"mode must be one of {DECODE_MODES}, got {mode!r}")
         if mode != "ranked_ior":
             return None
         decoder = RankedIOR(self.ior_dwell, self.ior_radius)

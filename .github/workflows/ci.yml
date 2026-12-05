@@ -38,11 +38,12 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Repository hygiene, brand & size budget gate
+      - name: Repository hygiene & size budget gate
+        # Secrets, not variables: the step log prints its env, and only secrets are masked.
         env:
-          OCULA_CI_PRIVATE_REGEX: ${{ vars.OCULA_CI_PRIVATE_REGEX }}
-          OCULA_CI_CODE_REGEX: ${{ vars.OCULA_CI_CODE_REGEX }}
-          OCULA_CI_ALIAS_REGEX: ${{ vars.OCULA_CI_ALIAS_REGEX }}
+          OCULA_CI_PRIVATE_REGEX: ${{ secrets.OCULA_CI_PRIVATE_REGEX }}
+          OCULA_CI_CODE_REGEX: ${{ secrets.OCULA_CI_CODE_REGEX }}
+          OCULA_CI_ALIAS_REGEX: ${{ secrets.OCULA_CI_ALIAS_REGEX }}
         run: |
           python -B - <<'PY'
           import os

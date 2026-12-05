@@ -212,10 +212,13 @@ class PredictorGraphRuntime:
                 self._counts["graph_evictions"] += 1
 
     def identity(self) -> dict:
+        """The runtime's version and its graph limit per predictor (max_entries)."""
         return dict(runtime=GRAPH_VERSION, max_entries=self.max_entries)
 
     @property
     def stats(self) -> dict:
+        """Capture, replay, eviction and eager-call counters and setup costs, for this runtime and
+        for the persistent graph caches it uses."""
         return dict(
             self._counts,
             graph_entries=sum(len(cache.entries) for cache in self._caches.values()),

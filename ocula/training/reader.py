@@ -44,6 +44,7 @@ from ocula.models.qwen3 import (
     weights_identity,
 )
 from ocula.models.tower import FoveatedTower
+from ocula.rollout import INITIAL_READS
 from ocula.training.qa import evaluation_questions
 from ocula.utils import (
     StopRequest,
@@ -112,6 +113,10 @@ class ReaderConfig:
     wandb_group: str | None = None
 
     def __post_init__(self) -> None:
+        if self.initial_read not in INITIAL_READS:
+            raise ValueError(
+                f"initial_read must be one of {INITIAL_READS}, got {self.initial_read!r}"
+            )
         if bool(self.trajectory_labels) != bool(self.trajectory_sources):
             raise ValueError("execution trajectories need trajectory_labels and trajectory_sources")
         if self.trajectory_random_probability and not self.trajectory_labels:

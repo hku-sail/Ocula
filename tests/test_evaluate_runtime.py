@@ -209,7 +209,7 @@ def test_cli_runs_single_process_cpu_auto_as_reference(tmp_path, monkeypatch):
         )
         for uid, cat in (("q0", "easy"), ("q1", "hard"))
     ]
-    monkeypatch.setattr(evaluate, "score_video", lambda *_: {"pair:4:8192": rows})
+    monkeypatch.setattr(evaluate, "score_video", lambda *_, **__: {"pair:4:8192": rows})
     evaluate.main()
     report = json.loads((out / "pair_4_8192.json").read_text())
     assert report["complete"]
@@ -256,7 +256,7 @@ def test_auto_with_compiled_flow_opens_optimized_flow_once_even_with_learned_pol
     monkeypatch.setattr(flow_runtime, "optimized_flow", counting_flow)
     seen_patched = []
 
-    def score(*_):
+    def score(*_, **__):
         seen_patched.append(geometry._flow)
         return {
             "pair:4:8192": [

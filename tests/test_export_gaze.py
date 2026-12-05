@@ -19,18 +19,22 @@ from tests.fakes import frames, warp_predictor
 
 
 def args(**updates):
-    values = dict(frames="0.3s@16", chunk=3, shared_input_short_side=None)
+    values = dict(frames="0.3s@16", chunk=3, shared_input_short_side=None, media_root=None)
     return SimpleNamespace(**{**values, **updates})
 
 
 def test_perception_export_rejects_missing_cut_contract_before_decode(monkeypatch):
-    monkeypatch.setattr(export, "local_media", lambda p: pytest.fail("must validate before media"))
+    monkeypatch.setattr(
+        export, "local_media", lambda p, media_root=None: pytest.fail("must validate before media")
+    )
     with pytest.raises(ValueError, match="explicit frame_cut review"):
         export.export_video(None, dict(bench="perception_test", media="v"), args())
 
 
 def test_export_rejects_a_question_window_before_decode(monkeypatch):
-    monkeypatch.setattr(export, "local_media", lambda p: pytest.fail("must validate before media"))
+    monkeypatch.setattr(
+        export, "local_media", lambda p, media_root=None: pytest.fail("must validate before media")
+    )
     video = dict(bench="hdepic", video_id="v", media="v", window=[12.0, 30.0])
     with pytest.raises(ValueError, match="question windows are not supported"):
         export.export_video(None, video, args())

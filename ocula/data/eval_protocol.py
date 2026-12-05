@@ -11,6 +11,7 @@ import math
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +37,7 @@ def load_core8(path: Path | str = CORE8) -> dict:
 
 
 @contextlib.contextmanager
-def local_media(media: str, media_root: Path | str | None = None):
+def local_media(media: str, media_root: Path | str | None = None) -> Iterator[str]:
     """A path to `media`; a `zip:ARCHIVE::MEMBER` is extracted to a temporary file first.
 
     Relative media or archive paths resolve through `resolve_media_path` (`media_root`,

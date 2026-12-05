@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Run a trained Predictor (AcquisitionLoop) on a benchmark manifest and write its causal
 fixations as a --label-set file: the native-pair closed loop of evaluate.loop_scores on the
 frames one read sees (eval_protocol.sample_frames), in episodes of --chunk observations, each
@@ -45,13 +44,7 @@ from ocula.utils import file_hash, gather, init_distributed
 
 def export_video(loop, video, args) -> dict:
     validate_unit(video)
-    media_root = getattr(args, "media_root", None)
-    media_ctx = (
-        local_media(video["media"])
-        if media_root is None
-        else local_media(video["media"], media_root=media_root)
-    )
-    with media_ctx as media:
+    with local_media(video["media"], media_root=args.media_root) as media:
         pts, legal, cut = legal_frames(media, video)
 
         def run(indices):
@@ -148,8 +141,10 @@ def main() -> None:
     )
     cli.add_argument("--weights", required=True, help="the base model the predictor reads with")
     cli.add_argument("--vision-lora", help="the vision adapter the predictor was trained with")
-    cli.add_argument("--checkpoint", required=True)
-    cli.add_argument("--manifest", type=Path, required=True)
+    cli.add_argument(
+        "--checkpoint", required=True, help="the trained predictor checkpoint (predictor.pt)"
+    )
+    cli.add_argument("--manifest", type=Path, required=True, help="the benchmark manifest (JSONL)")
     cli.add_argument(
         "--media-root",
         type=Path,
@@ -160,7 +155,7 @@ def main() -> None:
     cli.add_argument(
         "--frames", required=True, help="the evaluation sampling clock and cap, DTs@CAP"
     )
-    cli.add_argument("--out", type=Path, required=True)
+    cli.add_argument("--out", type=Path, required=True, help="the label set to write (JSONL)")
     cli.add_argument(
         "--chunk",
         type=int,
@@ -172,7 +167,7 @@ def main() -> None:
         type=int,
         help="the evaluator's explicit :sSIDE; omitted means original size",
     )
-    cli.add_argument("--limit", type=int, default=0)
+    cli.add_argument("--limit", type=int, default=0, help="only the first N videos (smoke)")
     args = cli.parse_args()
     if parse_frames(args.frames)[1] is None:
         cli.error("--frames must specify the predictor's observation clock as DTs@CAP")

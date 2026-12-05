@@ -114,10 +114,12 @@ class SensorInferenceRuntime:
         self.flow = flow
 
     def identity(self) -> dict:
+        """Version of the exact sensor execution and of its compiled flow."""
         return dict(runtime="exact_sensor_execution_v1", flow=self.flow.identity())
 
     @property
     def stats(self) -> dict:
+        """The compiled flow's counters."""
         return dict(flow=self.flow.stats)
 
 

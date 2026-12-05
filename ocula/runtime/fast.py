@@ -34,6 +34,8 @@ class FastInferenceRuntime:
         return self._policies[policy]
 
     def identity(self):
+        """Versions and settings of the runtime and its parts (the evaluator's execution
+        configuration)."""
         return dict(
             runtime=RUNTIME_VERSION,
             sensor=self.sensor.identity(),
@@ -43,6 +45,7 @@ class FastInferenceRuntime:
 
     @property
     def stats(self):
+        """Counters of the runtime's parts so far (the evaluator records them per rank)."""
         return dict(
             policies=len(self._policies),
             sensor=self.sensor.stats,

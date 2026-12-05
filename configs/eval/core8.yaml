@@ -45,6 +45,8 @@ datasets:
     videos: 900
     sha256: 9da457dd0ba489e90b5919e87a0bf66396e501dcc95f8029c3097a25678b35b5
 # Evaluation statistics convention (scripts/tools/core8_report.py).
+# These are the --preset suite defaults; the paper's intervals use --preset paper-main
+# (parent clusters, 4000 resamples, seed 47).
 statistics:
   bootstrap: paired within each dataset, resampling videos; both arms share the draws
   resamples: 5000

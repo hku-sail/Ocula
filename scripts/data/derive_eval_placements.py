@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Turn a uniform-reset gaze export (scripts/export_gaze.py) into centre-reset placements:
 each episode's first observation becomes a centre warp, the other fixations are kept.
 
@@ -88,8 +87,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--source",
+        type=Path,
+        required=True,
+        help="a uniform-reset gaze export (scripts/export_gaze.py)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the centre-reset placements to write (JSONL; must not exist)",
+    )
     parser.add_argument("--chunk", type=int, default=16, help="observations per export episode")
     args = parser.parse_args()
     if args.chunk < 2:

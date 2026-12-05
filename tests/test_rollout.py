@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from ocula.models.predictor import GazePredictor
-from ocula.rollout import RankedIOR
+from ocula.rollout import AcquisitionLoop, RankedIOR
 from tests.fakes import cells, frames, predictor, warp_predictor
 
 STAMPS = [0.0, 1.2, 2.4, 3.6]
@@ -38,6 +38,16 @@ def test_the_contract_names_the_prior_clock_predictor_and_encoder():
     assert contract["prior"] == [0.5, 0.5] and contract["nominal_dt"] == 0.3
     assert contract["predictor"]["routing"] == 7
     assert contract["encoder"] == model.encoder.identity()
+
+
+def test_unknown_decode_modes_and_initial_reads_are_rejected():
+    model = predictor()
+    with pytest.raises(ValueError, match="decode_mode must be one of"):
+        AcquisitionLoop(model.predictor, model.encoder, nominal_dt=0.3, decode_mode="ranked-ior")
+    with pytest.raises(ValueError, match="initial_read must be one of"):
+        AcquisitionLoop(model.predictor, model.encoder, nominal_dt=0.3, initial_read="center_warp")
+    with pytest.raises(ValueError, match="mode must be one of"):
+        model.rollout(frames(), STAMPS, mode="sample")
 
 
 def test_the_predictor_is_told_the_interval_it_has_just_observed():

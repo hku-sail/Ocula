@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Control label sets from a uniform-reset gaze export (scripts/export_gaze.py), on exactly
 its frames:
 
@@ -124,10 +123,24 @@ def main(argv=None) -> None:
     cli = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    cli.add_argument("--placements", type=Path, required=True)
-    cli.add_argument("--mode", choices=("centre", "static", "shuffle", "random"), required=True)
-    cli.add_argument("--seed", type=int, default=47)
-    cli.add_argument("--out", type=Path, required=True)
+    cli.add_argument(
+        "--placements",
+        type=Path,
+        required=True,
+        help="a uniform-reset gaze export (scripts/export_gaze.py)",
+    )
+    cli.add_argument(
+        "--mode",
+        choices=("centre", "static", "shuffle", "random"),
+        required=True,
+        help="the control to build (see above)",
+    )
+    cli.add_argument(
+        "--seed", type=int, default=47, help="the seed of the shuffle and random controls"
+    )
+    cli.add_argument(
+        "--out", type=Path, required=True, help="the control label set to write (JSONL)"
+    )
     args = cli.parse_args(argv)
     rows = [json.loads(line) for line in args.placements.read_text().splitlines() if line.strip()]
     out = transform(rows, args.mode, args.seed)

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 r"""Turn a uniform-reset Reader placement ledger into the centre-reset ledger the Reader trains on:
 each episode's first read becomes a centre warp, every other fixation is kept.
 
@@ -72,10 +71,27 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--split", default="fit")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--source",
+        type=Path,
+        required=True,
+        help="the uniform-reset Reader placement ledger (JSONL)",
+    )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="the Reader acquisition manifest the ledger was built on",
+    )
+    parser.add_argument(
+        "--split", default="fit", help="the manifest split whose videos the ledger covers"
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the centre-reset ledger to write (must not exist)",
+    )
     args = parser.parse_args()
     print(build(args.source, args.manifest, args.split, args.out))
 
