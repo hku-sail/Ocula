@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import functools
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import numpy as np
@@ -19,7 +19,7 @@ from ocula.runtime.flow import GazeFlowRuntime, optimized_flow
 
 
 @functools.cache
-def _kernel():
+def _kernel() -> Callable[[np.ndarray], np.ndarray]:
     """Import numba and compile the footprint kernel on first use."""
     import numba
 
@@ -55,19 +55,19 @@ def _kernel():
     return moments
 
 
-def raster_plan(layout, device: torch.device) -> tuple:
+def raster_plan(layout: g.SampledLayout, device: torch.device) -> tuple:
     """The evaluator's raster plan with its footprint products compiled, its tap grid built on the
     device and its level indices computed on CPU.
 
     The jacobian and the products of the footprint are compiled; its square root, hypot and
-    arctangent, the pyramid levels and the taps' trigonometry are the same NumPy calls as
-    geometry's (one libm). The pixels' coordinates, tap half spans and trigonometry, the taps and the frame size go up in
-    one float64 upload; the device repeats geometry's tap arithmetic one operation at a time
-    before the same float32 cast, dividing by a device tensor, since CUDA divides by a host
+    arctangent, the pyramid levels and the taps' trigonometry are the same NumPy calls as geometry's
+    (one libm). The pixels' coordinates, tap half spans and trigonometry, the taps and the frame
+    size go up in one float64 upload; the device repeats geometry's tap arithmetic one operation at
+    a time before the same float32 cast, dividing by a device tensor, since CUDA divides by a host
     scalar through its reciprocal. The reference first casts shares to float32, then calls CUDA
     nonzero. Keep that cast before choosing indices: tiny float64 shares may round to zero. The
-    levels' indices go up in one upload. Tensor indexing and all rendering operations remain on
-    the original path.
+    levels' indices go up in one upload. Tensor indexing and all rendering operations remain on the
+    original path.
     """
     x, y = layout.samples
     m00, m11, m01, det = _kernel()(layout.samples)

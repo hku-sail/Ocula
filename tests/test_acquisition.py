@@ -11,7 +11,6 @@ import pytest
 import torch
 
 from ocula.data.acquisition import (
-    LEGACY_TEMPORAL_PROTOCOL,
     MANIFEST_SCHEMA,
     TEMPORAL_PROTOCOL,
     AcquisitionConfig,
@@ -26,7 +25,6 @@ from ocula.data.acquisition import (
     resolve_media,
     validate_acquisition_entry,
 )
-from ocula.data.source_clock import select_frames
 from tests.fakes import write_video
 
 
@@ -227,22 +225,8 @@ def test_upper_boundary_does_not_append_a_nonclock_or_future_request():
     assert all(value <= source["pts"][54] for value in plan["requested_times"])
 
 
-def test_legacy_clock_entries_load_their_saved_frames_without_replanning(tmp_path):
-    new = plan_episode_acquisition(episode(tmp_path))
-    legacy = copy.deepcopy(new)
-    plan = legacy["plan"]
-    plan["temporal_protocol"] = LEGACY_TEMPORAL_PROTOCOL
-    requests = [tick * 0.3 for tick in plan["observation_ticks"]]
-    plan["requested_times"] = requests
-    plan["selected"] = select_frames(clock()["pts"], requests, reference()["query_time_sec"])
-    legacy["entry_sha256"] = contract_hash(
-        {key: value for key, value in legacy.items() if key != "entry_sha256"}
-    )
-    old_clip = load_acquisition_entry(legacy)
-    new_clip = load_acquisition_entry(new)
-    assert old_clip.numbers[6] == 53
-    assert new_clip.numbers[6] == 54
-    invalid = copy.deepcopy(legacy)
+def test_an_entry_on_another_clock_protocol_is_refused(tmp_path):
+    invalid = plan_episode_acquisition(episode(tmp_path))
     invalid["plan"]["temporal_protocol"] = "future_unknown_version"
     invalid["entry_sha256"] = contract_hash(
         {key: value for key, value in invalid.items() if key != "entry_sha256"}

@@ -1,17 +1,17 @@
 """The foveated sensor: where the 16-pixel patches of one frame are read from.
 
 A frame is read as a grid of reader tokens, each 2 x 2 patches of 16 x 16 pixels, on the native
-Qwen3-VL grid of the token budget. A uniform read is that grid's native raster. A foveated read warps
-the whole frame: the native raster's patch corners flow to the isotropic density
+Qwen3-VL grid of the token budget. A uniform read is that grid's native raster. A foveated read
+warps the whole frame: the native raster's patch corners flow to the isotropic density
 
     rho(x) = floor + alpha k(|x - g|) / mass,    k(d) = 1 / (1 + (d / s)^2),
 
 a Cauchy profile of scale s = 2 radius sqrt(H W / pi) around the gaze g, in source pixels
 (Dacorogna-Moser: Laplace(phi) = 1 - rho with zero normal derivative on the frame edge, then
-v_t = grad(phi) / (1 + t (rho - 1)) from t = 0 to 1), and each patch is filled bilinearly between its
-corners. The peak is constant: rho(g; g) keeps its value at a centred gaze, and the share of the
-profile the frame cuts off near an edge returns to the uniform floor. The flow keeps the frame edge and
-moves continuously with the gaze, and every output pixel is read through its own footprint
+v_t = grad(phi) / (1 + t (rho - 1)) from t = 0 to 1), and each patch is filled bilinearly between
+its corners. The peak is constant: rho(g; g) keeps its value at a centred gaze, and the share of
+the profile the frame cuts off near an edge returns to the uniform floor. The flow keeps the frame
+edge and moves continuously with the gaze, and every output pixel is read through its own footprint
 (`general_raster`). Positions are measured on the read's own token grid.
 """
 
@@ -41,7 +41,8 @@ class SensorConfig:
 
     pixels: int = 32768  # the read's budget: its token grid is the native grid at this size
     alpha: float = 0.26  # the fovea's share of the density; 0 reads uniformly
-    radius: float = 0.10  # the profile's scale: a disc of the area of a box this wide (per axis) around the gaze
+    # the profile's scale: a disc of the area of a box this wide (per axis) around the gaze
+    radius: float = 0.10
 
     def __post_init__(self) -> None:
         if self.pixels < UNIT**2:
@@ -407,7 +408,8 @@ def radial_layout(
 def sensor_layout(
     size_hw: tuple[int, int], gaze: Sequence[float], fovea: bool, config: SensorConfig
 ) -> AnyLayout:
-    """A frame read at `gaze`: the foveated warp, or the uniform lattice (which records the gaze)."""
+    """A frame read at `gaze`: the foveated warp, or the uniform lattice
+    (which records the gaze)."""
     height, width = int(size_hw[0]), int(size_hw[1])
     gaze = (float(gaze[0]), float(gaze[1]))
     if fovea:
@@ -477,7 +479,8 @@ def sample_jacobian(samples: np.ndarray) -> np.ndarray:
 
 
 # Calibrated against the native bicubic resize on 1080p frames: the level half an octave finer makes
-# up for the taps' bilinear blur, and taps over 1.5 times the major axis's excess match its antialiasing.
+# up for the taps' bilinear blur, and taps over 1.5 times the major axis's excess match its
+# antialiasing.
 LEVEL_BIAS = 0.5
 TAP_SPAN = 1.5
 _TAPS = np.linspace(-1.0, 1.0, 8)  # along the major axis, in half spans

@@ -25,9 +25,7 @@ from ocula.data.source_clock import decode_sequence, inspect_video, select_frame
 
 SCHEMA = "fixed_source_acquisition_v1"
 MANIFEST_SCHEMA = "acquisition_manifest_v1"
-LEGACY_TEMPORAL_PROTOCOL = "fixed_recording_clock_last_source_frame_v1"
 TEMPORAL_PROTOCOL = "fixed_recording_decimal_clock_last_source_frame_v2"
-SUPPORTED_TEMPORAL_PROTOCOLS = {LEGACY_TEMPORAL_PROTOCOL, TEMPORAL_PROTOCOL}
 
 
 def resolve_media_path(path: Path | str, media_root: Path | str | None = None) -> Path:
@@ -290,7 +288,7 @@ def validate_acquisition_entry(entry: dict, *, media_root: Path | str | None = N
     """
     if entry.get("schema") != SCHEMA:
         raise ValueError("unknown acquisition entry schema")
-    if entry["plan"].get("temporal_protocol") not in SUPPORTED_TEMPORAL_PROTOCOLS:
+    if entry["plan"].get("temporal_protocol") != TEMPORAL_PROTOCOL:
         raise ValueError("unknown acquisition temporal protocol")
     body = {key: value for key, value in entry.items() if key != "entry_sha256"}
     if contract_hash(body) != entry.get("entry_sha256"):
@@ -508,5 +506,7 @@ def clock_contract(manifest: dict, expected: str = "reader") -> dict:
         truncated=False,
         extent="frozen_selected_frames; no source extent inferred beyond the saved plan",
         source_extent_verified=False,
-        action_alignment="observe frame t; execute target frame t+1; first uniform; no final action",
+        action_alignment=(
+            "observe frame t; execute target frame t+1; first uniform; no final action"
+        ),
     )

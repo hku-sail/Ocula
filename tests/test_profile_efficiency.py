@@ -150,8 +150,8 @@ def test_cli_path_overrides_update_only_selected_panel(tmp_path, monkeypatch):
             str(out),
             "--weights",
             "/local/qwen",
-            "--sample",
-            str(tmp_path / "sample.json"),
+            "--manifests",
+            str(tmp_path / "manifests"),
             "--vision-lora",
             str(tmp_path / "lora.pt"),
             "--predictor",
@@ -168,10 +168,10 @@ def test_cli_path_overrides_update_only_selected_panel(tmp_path, monkeypatch):
     assert captured["panel"] == "gaze"
     original = profiler.load_yaml(captured["args"].config)
     assert cfg["weights"] == original["weights"]
-    assert cfg["sample"] == original["sample"]
+    assert cfg["manifests"] == original["manifests"]
     assert cfg["panels"]["frozen"] == original["panels"]["frozen"]
     assert cfg["panels"]["gaze"]["weights"] == "/local/qwen"
-    assert cfg["panels"]["gaze"]["sample"] == str(tmp_path / "sample.json")
+    assert cfg["panels"]["gaze"]["manifests"] == str(tmp_path / "manifests")
     assert cfg["panels"]["gaze"]["vision_lora"] == str(tmp_path / "lora.pt")
     assert cfg["panels"]["gaze"]["predictors"] == {
         "ocula": str(tmp_path / "pred.pt"),
@@ -204,8 +204,8 @@ def test_single_question_profiles_after_warmup_with_panel_local_inputs(tmp_path,
     out = tmp_path / "output"
     observed = []
 
-    def load_sample(path, digest, per_set):
-        assert path == tmp_path / "sample.json" and digest == config["sample_sha256"]
+    def load_sample(manifests, sample, per_set):
+        assert manifests == tmp_path / "manifests" and sample == config["sample"]
         return [VIDEO]
 
     def load_panel(settings, panel, device):
@@ -240,8 +240,8 @@ def test_single_question_profiles_after_warmup_with_panel_local_inputs(tmp_path,
             "gaze",
             "--out",
             str(out),
-            "--sample",
-            str(tmp_path / "sample.json"),
+            "--manifests",
+            str(tmp_path / "manifests"),
             "--weights",
             "other-base",
             "--vision-lora",
@@ -252,3 +252,53 @@ def test_single_question_profiles_after_warmup_with_panel_local_inputs(tmp_path,
     )
     report = json.loads(next(out.glob("*.json")).read_text())
     assert observed == [0] and len(report["records"]) == 1 and report["warmup"] == 1
+    assert report["sample"] == dict(questions=1) and "code" not in report
+
+
+def write_manifests(root, sets):
+    """One manifest per set; each video holds the questions `{video}:{i}` with valid MCQ records."""
+    root.mkdir()
+    for name, videos in sets.items():
+        rows = [
+            dict(
+                bench=name,
+                video_id=video,
+                media=f"/media/{video}.mp4",
+                records=[
+                    dict(
+                        question_uid=f"{video}:{i}",
+                        question="Which?",
+                        options=["A. x", "B. y"],
+                        answer="A",
+                    )
+                    for i in range(count)
+                ],
+            )
+            for video, count in videos.items()
+        ]
+        (root / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return root
+
+
+def test_load_sample_keeps_each_sampled_question_in_the_listed_order(tmp_path):
+    manifests = write_manifests(tmp_path / "m", dict(s1=dict(a=2, b=1), s2=dict(c=3, d=1)))
+    sample = dict(s2=["d:0", "c:2"], s1=["b:0", "a:1"])
+    videos = profiler.load_sample(manifests, sample, None)
+    assert [(v["video_id"], [r["question_uid"] for r in v["records"]]) for v in videos] == [
+        ("d", ["d:0"]),
+        ("c", ["c:2"]),
+        ("b", ["b:0"]),
+        ("a", ["a:1"]),
+    ]
+    assert [v["video_id"] for v in profiler.load_sample(manifests, sample, 1)] == ["d", "b"]
+    with pytest.raises(SystemExit, match="s1: the manifest has no question a:7"):
+        profiler.load_sample(manifests, dict(s1=["a:7"]), None)
+
+
+def test_the_protocol_lists_twelve_distinct_core8_questions_per_dataset():
+    config = profiler.load_yaml("configs/eval/efficiency.yaml")
+    core8 = profiler.load_yaml("configs/eval/core8.yaml")["datasets"]
+    sample = config["sample"]
+    assert len(sample) == 8 and set(sample) <= set(core8)
+    assert all(len(uids) == 12 for uids in sample.values())
+    assert len({uid for uids in sample.values() for uid in uids}) == 96

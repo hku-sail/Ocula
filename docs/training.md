@@ -11,7 +11,7 @@ Both stages of the paper's `8B` model ran on four NVIDIA L20X GPUs ([paper, Appe
 
 ## 1. Official Training Dataset (`Ocula-ASP/Ocula-Train`) & Portable `--media-root`
 
-Sanitized, re-signed Stage-1 and Stage-2 manifests, execution placement ledgers, and ranked offline teacher gaze annotations (`388,173` labeled native-pair decisions across `9,003` manifest clips from `8,998` distinct source videos, transitively isolated from Core8) are hosted on Hugging Face at [`Ocula-ASP/Ocula-Train`](https://huggingface.co/datasets/Ocula-ASP/Ocula-Train). Source videos are not redistributed; download them from their upstream providers and mount them once under `data/media/` (or any directory passed via `--media-root` / `OCULA_MEDIA_ROOT`).
+Stage-1 and Stage-2 manifests, execution placement ledgers, and ranked offline teacher gaze annotations (`388,173` labeled native-pair decisions across `9,003` manifest clips from `8,998` distinct source videos, transitively isolated from Core8) are hosted on Hugging Face at [`Ocula-ASP/Ocula-Train`](https://huggingface.co/datasets/Ocula-ASP/Ocula-Train). Source videos are not redistributed; download them from their upstream providers and mount them once under `data/media/` (or any directory passed via `--media-root` / `OCULA_MEDIA_ROOT`).
 
 ### 1.1 Download & Decompress Annotations
 
@@ -33,7 +33,7 @@ data/ocula_train/
 │       ├── fit.jsonl               # 13,091 centre-warp execution placement trajectories
 │       └── dev.jsonl               # 64 validation placement trajectories
 ├── stage2_predictor/
-│   ├── protocol.json               # Frozen teacher protocol (prompt_sha256 verified)
+│   ├── protocol.json               # Teacher protocol (prompt, schema and request settings)
 │   ├── dev_roster.json             # 64 held-out DEV parent-isolated entries
 │   ├── fit/{manifest.json,labels.jsonl,candidates.jsonl}   # 8,939 entries / 385,246 decisions
 │   └── dev/{manifest.json,labels.jsonl,candidates.jsonl}   # 64 entries / 2,927 decisions
@@ -43,7 +43,7 @@ data/ocula_train/
 
 ### 1.2 Upstream Video Layout (`--media-root` / `OCULA_MEDIA_ROOT`)
 
-Every entry in `Ocula-ASP/Ocula-Train` uses portable relative paths (and byte-size-only `media_identity` without machine-specific `mtime_ns`). Relative paths resolve in the following priority order (`ocula.data.acquisition.resolve_media`):
+Every entry in `Ocula-ASP/Ocula-Train` records its source video's relative path and byte count, and the byte count is checked before decoding. Relative paths resolve in the following priority order (`ocula.data.acquisition.resolve_media`):
 
 1. Explicit `--media-root PATH` (or `media_root=PATH` in YAML / CLI overrides),
 2. Environment variable `OCULA_MEDIA_ROOT`,
@@ -75,13 +75,13 @@ ln -s /path/to/MotionBench/MotionBenchCaption-train data/media/motionbench_capti
 
 ## 2. Building Custom Splits & Self-Labeling with an Offline Teacher
 
-The placement derivation reads only manifests and ledgers. It can run before mounting any video files.
+The official `Ocula-ASP/Ocula-Train` release (§1) is the supported training input; this section records how it was derived, for building custom splits. The builders start from raw acquisition manifests (`data/raw/*`) that no script in this repository writes: plan each entry with `ocula.data.acquisition.plan_episode_acquisition`.
 
-Both training stages consume acquisition manifests sampled on the stride-one `0.3 s` observation clock (`nominal_dt = 0.6 s` per consecutive native frame pair; validated by `ocula/data/acquisition.py` and `ocula/data/pairs.py`). If you build custom data from scratch instead of using `Ocula-ASP/Ocula-Train`, use the builders below.
+Both training stages consume acquisition manifests sampled on the stride-one `0.3 s` observation clock (`nominal_dt = 0.6 s` per consecutive native frame pair; validated by `ocula/data/acquisition.py` and `ocula/data/pairs.py`). The placement derivation reads only manifests and ledgers. It can run before mounting any video files.
 
 ### 2.1 Stage-1 Reader Manifest & Centre-Warp Placement Ledgers
 
-1. **Clean QA training records** while preserving source clocks, evaluation splits, and schedule hashes:
+1. **Clean QA training records** while preserving source clocks, evaluation splits, and schedules:
    ```bash
    python -m scripts.data.build_clean_reader_manifest \
      --source data/raw/reader_manifest.json \
@@ -233,7 +233,7 @@ torchrun --nproc_per_node=4 -m scripts.train_predictor \
 
 *(If you symlink `data/ocula_train/stage2_predictor` → `data/predictor`, the default paths in `configs/predictor/ranked_set.yaml` work with only `vision_lora=...`.)*
 
-`runs/predictor/` records `step0010000.pt` (plus retained milestones `2500`, `5000`, `7500`), autonomous DEV evaluations under `runs/predictor/eval/step*.json`, `last.pt`, `config.json`, and `status.json`. Every Predictor checkpoint embeds the SHA-256 `weights_identity` of the base Qwen3-VL snapshot and the `vision_lora_id` SHA-256 of the Stage-1 adapter in `contract["encoder"]`.
+`runs/predictor/` records `step0010000.pt` (plus retained milestones `2500`, `5000`, `7500`), autonomous DEV evaluations under `runs/predictor/eval/step*.json`, `last.pt`, `config.json`, and `status.json`. Each Predictor checkpoint records the base model and the Stage-1 adapter it was trained with; loading it with a different adapter fails.
 
 To run your checkpoints with `OculaPipeline.from_pretrained(path)` or `python -m scripts.demo --model path`, put the Stage-1 adapter and the chosen Predictor checkpoint in one directory as `vision_lora.pt` and `predictor.pt`. Pass the base model as `base_model=...` (`--base-model`), or name it in an optional `path/config.json` as `{"base_model": ..., "base_revision": ...}`; otherwise the pipeline downloads the official Qwen3-VL-8B or 4B base that matches the predictor's width.
 
@@ -268,6 +268,6 @@ To run your checkpoints with `OculaPipeline.from_pretrained(path)` or `python -m
 ## 6. Troubleshooting
 
 - **Multi-GPU NCCL hangs on PCIe / L40S servers (`NCCL_P2P_DISABLE=1`)**: On multi-GPU PCIe systems without NVLink/InfiniBand where platform ACS/IOMMU configuration breaks direct peer-to-peer DMA (observed on several NVIDIA L40S nodes), the first NCCL `all_reduce` can hang indefinitely. Export `NCCL_P2P_DISABLE=1` before launching `torchrun` or Slurm jobs so NCCL falls back to shared-memory transport; gradient synchronization for the LoRA (`~18M` params) or `GazePredictor` (`~2.7M` params) incurs negligible overhead.
-- **Resuming interrupted runs (`--resume`)**: Both `train_reader.py` and `train_predictor.py` trap `SIGTERM` and `SIGUSR1`, complete the in-flight optimizer step, atomically write `last.pt` with per-rank RNG states (`CPU`, `CUDA`, `Python`, `NumPy`), and exit cleanly. Resume from the same run directory with the original manifests, hyperparameters and `WORLD_SIZE`. You can remount the same videos and update `--media-root` or `OCULA_MEDIA_ROOT` on the new machine. FIT and DEV decodes verify the byte count of each mounted file against its portable acquisition entry. The recorded configuration permits that mount change and checks the other settings, including manifest and label paths.
+- **Resuming interrupted runs (`--resume`)**: Both `train_reader.py` and `train_predictor.py` trap `SIGTERM` and `SIGUSR1`, complete the in-flight optimizer step, atomically write `last.pt` with per-rank RNG states (`CPU`, `CUDA`, `Python`, `NumPy`), and exit cleanly. Resume from the same run directory with the original manifests, hyperparameters and `WORLD_SIZE`. On a new machine you may change `--media-root` (or `OCULA_MEDIA_ROOT`); every other setting must match the original run.
 - **Weights & Biases (`WANDB_*`)**: Install `pip install -e ".[wandb]"` and export `WANDB_API_KEY` (plus optional `WANDB_ENTITY` or `WANDB_MODE=offline`). W&B logging in `ocula/utils.py` is strictly fail-open: if `api.wandb.ai:443` does not respond within `5 s`, the run automatically switches to `WANDB_MODE=offline` (or logs `"wandb": "disabled"` on error) and continues training uninterrupted.
 - **Smoke runs (`--stop-after N`)**: Pass `--stop-after 2` to either trainer to verify end-to-end data loading, gradient clipping, and checkpoint serialization in two steps before starting a full allocation.

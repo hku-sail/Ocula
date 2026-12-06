@@ -11,7 +11,8 @@ change a checkpoint's scientific identity or the reference path.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -52,11 +53,20 @@ class InferencePredictor:
         """The predictor's own initial state (GazePredictor.initial_state)."""
         return self.predictor.initial_state(prior)
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, *args: Any, **kwargs: Any) -> tuple[dict | None, Tensor, Tensor]:
         """forward(), as calling an nn.Module runs its forward."""
         return self.forward(*args, **kwargs)
 
-    def forward(self, observation, state, *, dt, horizon, elapsed, readout=True):
+    def forward(
+        self,
+        observation: Observation,
+        state: PredictorState,
+        *,
+        dt: float,
+        horizon: float,
+        elapsed: float,
+        readout: bool = True,
+    ) -> tuple[dict | None, Tensor, Tensor]:
         """GazePredictor.forward run through `forward(predictor, ...)`, after dropping the cached
         distribution of the previous readout."""
         # Never carry a readout into the next acquired observation. This
@@ -95,7 +105,9 @@ class InferencePredictor:
         self._distribution = None if key is None else (out, key, result)
         return result
 
-    def decide(self, out: dict, state: PredictorState, *, target=None) -> Action:
+    def decide(
+        self, out: dict, state: PredictorState, *, target: Sequence[float] | Tensor | None = None
+    ) -> Action:
         """GazePredictor.decide with one transfer to the host and the same float64 CPU arithmetic;
         a `target`, or outputs on several devices, take the reference path."""
         if target is not None:

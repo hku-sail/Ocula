@@ -38,7 +38,7 @@ def write_suite(root):
             dict(
                 manifests=str(root / "manifests"),
                 datasets=datasets,
-                statistics=dict(resamples=200, seed=47),
+                statistics=dict(cluster="parent", resamples=200, seed=47),
             )
         )
     )
@@ -101,6 +101,7 @@ def test_collect_and_compare(tmp_path, capsys):
     assert toy["bits"] == dict(x="111", y="011")
     assert "scores" not in toy["headers"]["x"] and toy["headers"]["x"]["read"]
     result = compare(capsys, bits, "--arms", "x", "y", f"--suite={suite}")
+    assert (result["cluster"], result["resamples"], result["seed"]) == ("parent", 200, 47)
     assert result["per_dataset"]["toy"]["delta_pp"] == pytest.approx(100 / 3)
     assert result["per_dataset"]["hrvideobench"]["ci95_pp"] == [0.0, 0.0]
     assert result["macro_delta_pp"] == pytest.approx(50 / 3)
@@ -159,6 +160,14 @@ def test_compare_refuses_arms_from_different_hosts(tmp_path, capsys):
     assert result["hosts"] == ["host_b", "host_a"]
 
 
+def test_collect_records_this_machine_unless_given_a_host(tmp_path, monkeypatch):
+    monkeypatch.setattr(core8_report.platform, "node", lambda: "this-machine")
+    suite, out = write_suite(tmp_path), tmp_path / "bits.json"
+    arm = write_report(tmp_path, "x")
+    core8_report.main(["collect", f"--suite={suite}", f"--arm={arm}", f"--out={out}"])
+    assert json.loads(out.read_text())["host"] == "this-machine"
+
+
 def write_run(root, change=None):
     """One report per read; `change(read, report)` edits a report before it is written."""
     root.mkdir()
@@ -184,29 +193,6 @@ def write_run(root, change=None):
 def test_diff_accepts_equal_runs(tmp_path, capsys):
     core8_report.main(["diff", str(write_run(tmp_path / "a")), str(write_run(tmp_path / "b"))])
     assert capsys.readouterr().out.count("SAME (4 questions") == 2
-
-
-def test_diff_compares_an_older_report_without_its_retired_sampling_metadata(tmp_path, capsys):
-    def cut(stop, **retired):
-        def edit(read, report):
-            for row in report["scores"]:
-                row["sampling"]["frame_cut"] = dict(stop_exclusive=stop, **retired)
-                if retired:
-                    row["sampling"]["declared_window_convention"] = "start_inclusive_end_exclusive"
-
-        return edit
-
-    retired = dict(
-        source_sha256="a" * 64,
-        source_size_bytes=7,
-        content_sha256_verified=True,
-        decoded_prefix_sha256="b" * 64,
-    )
-    tag = write_run(tmp_path / "tag", cut(40, **retired))
-    core8_report.main(["diff", str(tag), str(write_run(tmp_path / "main", cut(40)))])
-    assert capsys.readouterr().out.count("SAME (4 questions") == 2
-    with pytest.raises(SystemExit, match="2 of 2 reports differ"):
-        core8_report.main(["diff", str(tag), str(write_run(tmp_path / "other", cut(41)))])
 
 
 def test_diff_accepts_logp_within_atol(tmp_path, capsys):
@@ -304,7 +290,6 @@ def test_collect_parent_fallback_and_manifest_checks(tmp_path):
             correct=1.0,
             rotation=0,
             option_labels=["A", "B"],
-            options_sha256=core8_report.options_sha256(["A. x", "B. y"]),
         )
         for i, row in enumerate(rows)
     ]
@@ -329,12 +314,11 @@ def test_collect_parent_fallback_and_manifest_checks(tmp_path):
     with pytest.raises(ValueError, match="duplicate question UID"):
         core8_report.gold(dup)
 
-    # Audit rejects video mismatch, nonzero rotation, option label mismatch, and bad options_sha256.
+    # Audit rejects video mismatch, nonzero rotation and option label mismatch.
     for edit, match in (
         (lambda r: r["scores"][0].update(video="wrong"), "video differs"),
         (lambda r: r["scores"][0].update(rotation=1), "nonzero option rotation"),
         (lambda r: r["scores"][0].update(option_labels=["B", "A"]), "option labels"),
-        (lambda r: r["scores"][0].update(options_sha256="0" * 64), "options_sha256"),
     ):
         bad = json.loads(json.dumps(report))
         edit(bad)
@@ -344,7 +328,7 @@ def test_collect_parent_fallback_and_manifest_checks(tmp_path):
             core8_report.audit(bad_path, core8_report.gold(manifest), file_hash(manifest))
 
 
-def test_paper_main_parent_vs_video_clustering_and_expanded_draws(tmp_path, capsys):
+def test_parent_vs_video_clustering_and_expanded_draws(tmp_path, capsys):
     """8 questions / 5 clips / 3 parents: parent-cluster CI differs from clip-cluster CI and matches
     explicit per-question expansion of the 4,000 draws to < 1e-14."""
     (tmp_path / "manifests").mkdir()
@@ -380,7 +364,7 @@ def test_paper_main_parent_vs_video_clustering_and_expanded_draws(tmp_path, caps
             dict(
                 manifests=str(tmp_path / "manifests"),
                 datasets=dict(bench=dict(manifest=manifest.name, questions=8)),
-                statistics=dict(resamples=4000, seed=47),
+                statistics=dict(cluster="parent", resamples=4000, seed=47),
             )
         )
     )
@@ -422,23 +406,14 @@ def test_paper_main_parent_vs_video_clustering_and_expanded_draws(tmp_path, caps
     a_right = {"q0", "q1", "q2", "q3"}
     b_right = {"q3", "q6", "q7"}
     bits = collect(tmp_path, suite, make_arm("a", a_right), make_arm("b", b_right, reverse=True))
-    paper = compare(capsys, bits, "--arms", "a", "b", f"--suite={suite}", "--preset", "paper-main")
-    by_video = compare(
-        capsys,
-        bits,
-        "--arms",
-        "a",
-        "b",
-        f"--suite={suite}",
-        "--preset",
-        "suite",
-        "--cluster",
-        "video",
-    )
-    for override in (["--cluster", "video"], ["--resamples", "12"]):
-        with pytest.raises(ValueError, match="paper-main"):
-            compare(capsys, bits, "--arms", "a", "b", "--preset", "paper-main", *override)
-    assert paper["preset"] == "paper-main" and paper["cluster"] == "parent"
+    arms = (bits, "--arms", "a", "b", f"--suite={suite}")
+    paper = compare(capsys, *arms)
+    by_video = compare(capsys, *arms, "--cluster", "video")
+    assert compare(capsys, *arms, "--resamples", "12")["resamples"] == 12
+    with pytest.raises(ValueError, match="must be positive"):
+        compare(capsys, *arms, "--resamples", "0")
+    assert "preset" not in paper and paper["cluster"] == "parent"
+    assert by_video["cluster"] == "video"
     assert paper["resamples"] == 4000 and paper["seed"] == 47
     assert paper["per_dataset"]["bench"]["delta_pp"] == pytest.approx(12.5)
     assert paper["per_dataset"]["bench"]["clusters"] == 3
@@ -457,7 +432,7 @@ def test_paper_main_parent_vs_video_clustering_and_expanded_draws(tmp_path, caps
     assert np.allclose(paper["per_dataset"]["bench"]["ci95_pp"], expected_ci, atol=1e-14, rtol=0)
 
 
-def test_compare_rejects_misaligned_arms_option_permutation_and_legacy_bits(tmp_path, capsys):
+def test_compare_rejects_misaligned_arms_option_permutation_and_incomplete_bits(tmp_path, capsys):
     suite = write_suite(tmp_path)
     bits_a = tmp_path / "arm_x.json"
     bits_b = tmp_path / "arm_y.json"
@@ -490,17 +465,7 @@ def test_compare_rejects_misaligned_arms_option_permutation_and_legacy_bits(tmp_
     toy["bits"]["y"] = toy["bits"]["y"][::-1]
     misaligned.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="different questions"):
-        compare(
-            capsys,
-            bits_a,
-            misaligned,
-            "--arms",
-            "x",
-            "y",
-            f"--suite={suite}",
-            "--preset",
-            "paper-main",
-        )
+        compare(capsys, bits_a, misaligned, "--arms", "x", "y", f"--suite={suite}")
 
     # Same logical manifest on another media root keeps identical manifest_content_sha256.
     relocated = tmp_path / "relocated"
@@ -512,9 +477,7 @@ def test_compare_rejects_misaligned_arms_option_permutation_and_legacy_bits(tmp_
             row["media"] = "/another_disk" + row["media"]
         manifest.write_text("".join(json.dumps(r) + "\n" for r in rows))
     bits_rel = collect(relocated, relocated_suite, write_report(relocated, "w"), host="host_a")
-    same_logic = compare(
-        capsys, bits_a, bits_rel, "--arms", "x", "w", f"--suite={suite}", "--preset", "paper-main"
-    )
+    same_logic = compare(capsys, bits_a, bits_rel, "--arms", "x", "w", f"--suite={suite}")
     assert same_logic["macro_delta_pp"] == 0.0 and same_logic["macro_significant_95"] is False
 
     # Permuting option order changes manifest_content_sha256 and is rejected even if bits match.
@@ -559,22 +522,18 @@ def test_compare_rejects_misaligned_arms_option_permutation_and_legacy_bits(tmp_
         )
     bits_z = collect(alt_root, alt_suite, f"z={alt_root / 'z'}/{{dataset}}.json", host="host_a")
     with pytest.raises(ValueError, match="option order differs"):
-        compare(
-            capsys, bits_a, bits_z, "--arms", "x", "z", f"--suite={suite}", "--preset", "paper-main"
-        )
+        compare(capsys, bits_a, bits_z, "--arms", "x", "z", f"--suite={suite}")
 
-    # Legacy bits without parents / manifest_content_sha256 still work on suite, fail on paper-main.
-    legacy = tmp_path / "legacy.json"
-    old = json.loads(bits_a.read_text())
-    for ds in old["datasets"].values():
-        ds.pop("parents")
-        ds.pop("manifest_content_sha256")
-        ds["bits"]["y"] = ds["bits"]["x"]
-    legacy.write_text(json.dumps(old))
-    out = compare(capsys, legacy, "--arms", "x", "y", f"--suite={suite}")
-    assert out["macro_delta_pp"] == 0.0
-    with pytest.raises(ValueError, match="re-run collect"):
-        compare(capsys, legacy, "--arms", "x", "y", f"--suite={suite}", "--preset", "paper-main")
+    # Bits without parents or manifest_content_sha256 are rejected, whatever the cluster unit.
+    for field in ("parents", "manifest_content_sha256"):
+        partial = json.loads(bits_a.read_text())
+        for ds in partial["datasets"].values():
+            ds.pop(field)
+            ds["bits"]["y"] = ds["bits"]["x"]
+        path = tmp_path / f"without_{field}.json"
+        path.write_text(json.dumps(partial))
+        with pytest.raises(ValueError, match=f"missing {field}; re-run collect"):
+            compare(capsys, path, "--arms", "x", "y", f"--suite={suite}", "--cluster", "video")
 
 
 def test_significant_95_handles_zero_boundary_strictly():
@@ -585,16 +544,14 @@ def test_significant_95_handles_zero_boundary_strictly():
     assert core8_report.significant_95([1e-9, 5.0]) is True
     assert core8_report.significant_95([-5.0, -1e-9]) is True
     # Zero-endpoint CI from paired_bootstrap (single winning cluster among two identical others).
-    res = core8_report.paired_bootstrap(
-        {"d": (["p0", "p1", "p2", "p3"], "1111", "0111")}, 4000, 47, include_significance=True
-    )
+    res = core8_report.paired_bootstrap({"d": (["p0", "p1", "p2", "p3"], "1111", "0111")}, 4000, 47)
     lo, hi = res["per_dataset"]["d"]["ci95_pp"]
     assert lo == 0.0 and hi > 0.0
     assert res["per_dataset"]["d"]["significant_95"] is False
     assert res["macro_significant_95"] is False
 
 
-def test_paper_main_single_parent_and_digest_validation(tmp_path, capsys):
+def test_single_parent_and_digest_validation(tmp_path, capsys):
     suite = write_suite(tmp_path)
     bits = collect(
         tmp_path, suite, write_report(tmp_path, "a"), write_report(tmp_path, "b", {"toy:v1:0"})
@@ -603,11 +560,12 @@ def test_paper_main_single_parent_and_digest_validation(tmp_path, capsys):
     for ds in data["datasets"].values():
         ds["parents"] = ["one"] * len(ds["uids"])
     bits.write_text(json.dumps(data))
-    result = compare(capsys, bits, "--arms", "a", "b", "--preset", "paper-main")
+    result = compare(capsys, bits, "--arms", "a", "b")  # the shipped suite: the paper's protocol
+    assert (result["cluster"], result["resamples"], result["seed"]) == ("parent", 4000, 47)
     toy = result["per_dataset"]["toy"]
     assert toy["clusters"] == 1 and toy["questions"] == 3
     assert toy["ci95_pp"] == pytest.approx([100 / 3, 100 / 3])
     data["datasets"]["toy"]["manifest_content_sha256"] = "unverified"
     bits.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="manifest_content_sha256"):
-        compare(capsys, bits, "--arms", "a", "b", "--preset", "paper-main")
+        compare(capsys, bits, "--arms", "a", "b")

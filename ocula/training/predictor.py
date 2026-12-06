@@ -308,11 +308,32 @@ def read_checkpoint(path: Path | str) -> dict:
     return payload
 
 
+_ABSENT = object()
+
+
+def _differences(saved: Any, current: Any, path: str = "") -> list[str]:
+    """Where two contracts differ, as dotted field paths (encoder.vision_lora_id)."""
+    if isinstance(saved, dict) and isinstance(current, dict):
+        return [
+            found
+            for key in sorted(saved.keys() | current.keys())
+            for found in _differences(
+                saved.get(key, _ABSENT), current.get(key, _ABSENT), f"{path}.{key}" if path else key
+            )
+        ]
+    absent = saved is _ABSENT or current is _ABSENT
+    if absent or json.dumps(saved, sort_keys=True) != json.dumps(current, sort_keys=True):
+        return [path]
+    return []
+
+
 def _load_checked_state(loop: AcquisitionLoop, payload: dict, path: Path | str) -> dict:
-    if json.dumps(payload["contract"], sort_keys=True, allow_nan=False) != json.dumps(
-        loop.contract(), sort_keys=True, allow_nan=False
+    saved, current = payload["contract"], loop.contract()
+    if json.dumps(saved, sort_keys=True, allow_nan=False) != json.dumps(
+        current, sort_keys=True, allow_nan=False
     ):
-        raise ValueError(f"{path} was trained under another contract")
+        fields = ", ".join(_differences(saved, current))
+        raise ValueError(f"{path} was trained under another contract (differs in: {fields})")
     # PyTorch may cast dtypes or copy earlier parameters before reporting a later mismatch.
     state = payload.get("state_dict")
     expected = loop.predictor.state_dict()
@@ -343,11 +364,11 @@ def loop_from_checkpoint(
     model: Qwen3VLForConditionalGeneration,
     tower: FoveatedTower,
     *,
-    weights_id: str,
     device: torch.device | str,
 ) -> tuple[AcquisitionLoop, dict]:
     """(loop, payload): the AcquisitionLoop a checkpoint's contract describes, reading through
-    `model` (with its merged adapter, if any) and `tower`, loaded and verified once."""
+    `model` (with its merged adapter, if any) and `tower`, loaded and verified once. The base's
+    identity is the one the checkpoint records: the base weights are never hashed here."""
     payload = read_checkpoint(path)
     contract = payload["contract"]
     encoder = contract["encoder"]
@@ -358,7 +379,7 @@ def loop_from_checkpoint(
             model,
             tower,
             SensorConfig(**encoder["sensor"]),
-            weights_id=weights_id,
+            weights_id=encoder["weights"],
             tap_blocks=tuple(encoder["tap_blocks"]),
         ),
         prior=tuple(contract["prior"]),

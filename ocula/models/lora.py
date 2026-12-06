@@ -68,7 +68,7 @@ def save_vision_lora(model: Qwen3VLForConditionalGeneration, path: Path | str, m
     atomic_save(dict(state=state, meta=meta), path)
 
 
-def _restore(model, payload: dict) -> dict:
+def _restore(model: Qwen3VLForConditionalGeneration, payload: dict) -> dict:
     from peft import set_peft_model_state_dict
 
     result = set_peft_model_state_dict(vision_tower(model), payload["state"])
@@ -83,11 +83,7 @@ def load_vision_lora_state(model: Qwen3VLForConditionalGeneration, path: Path | 
 
 
 def load_vision_lora(
-    model: Qwen3VLForConditionalGeneration,
-    path: Path | str,
-    merge: bool = True,
-    *,
-    expected_base_identity: str | None = None,
+    model: Qwen3VLForConditionalGeneration, path: Path | str, merge: bool = True
 ) -> dict:
     """Load a saved adapter, frozen, and with `merge` fold it into the vision weights, so reads
     compute what the plain model computes (peft's wrappers stay around the merged linears); the
@@ -97,8 +93,6 @@ def load_vision_lora(
 
     payload = torch.load(path, map_location="cpu", weights_only=True)
     meta = payload["meta"]
-    if expected_base_identity is not None and meta.get("base_identity") != expected_base_identity:
-        raise ValueError("vision adapter belongs to another base model")
     add_vision_lora(
         model,
         meta["rank"],

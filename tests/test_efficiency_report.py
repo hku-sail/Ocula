@@ -33,8 +33,7 @@ def write_profile(directory, read, seconds, started="t"):
         read=read,
         panel="p",
         runtime=dict(name="reference"),
-        sample=dict(sha256="s"),
-        code=dict(profiler="c"),
+        sample=dict(questions=len(records)),
         environment=dict(started=started, finished="t"),
         records=records,
     )

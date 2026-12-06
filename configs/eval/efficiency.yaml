@@ -1,8 +1,6 @@
 # The cost protocol (scripts/profile_efficiency.py, scripts/tools/efficiency_report.py): every
 # panel reads the efficiency sample on a single dedicated GPU, one panel after another.
-# The sample: 12 videos drawn per Core8 dataset (seed 20261029), one question each, 96 questions.
-sample: data/efficiency/sample_v1.json
-sample_sha256: a265279b9ce559a8407669e40ca39a96ce9f07b711b56e22aba1f5fa3e589be7
+manifests: data/core8/manifests
 weights: weights/Qwen3-VL-8B-Instruct
 initial_read: centre_warp
 episode_frames: 16
@@ -38,3 +36,110 @@ panels:
 statistics:
   resamples: 10000
   seed: 20261029
+# The sample: 12 videos per Core8 dataset and one question each (96 questions), drawn once with
+# seed 20261029 and listed here by question UID, in profiling order.
+sample:
+  hrvideobench:
+    - "hrvideobench:clip_133:0"
+    - "hrvideobench:clip_134:0"
+    - "hrvideobench:clip_14:0"
+    - "hrvideobench:clip_171:0"
+    - "hrvideobench:clip_188:0"
+    - "hrvideobench:clip_20:0"
+    - "hrvideobench:clip_62:0"
+    - "hrvideobench:clip_70:0"
+    - "hrvideobench:clip_85:0"
+    - "hrvideobench:clip_89:0"
+    - "hrvideobench:clip_9:0"
+    - "hrvideobench:clip_96:0"
+  tempcompass:
+    - "tempcompass:1034049020:action:0"
+    - "tempcompass:1051211272_reverse:attribute_change:1"
+    - "tempcompass:1059462749_concat_0:speed:1"
+    - "tempcompass:1067268406:speed:2"
+    - "tempcompass:1075338140:direction:1"
+    - "tempcompass:1077575504:attribute_change:1"
+    - "tempcompass:1080990179:attribute_change:1"
+    - "tempcompass:1086688682:attribute_change:1"
+    - "tempcompass:1096007487_reverse:direction:1"
+    - "tempcompass:1096238125_1098970151_0:order:1"
+    - "tempcompass:1100319395:direction:2"
+    - "tempcompass:5395244:action:0"
+  videomme_full:
+    - "videomme:730-2"
+    - "videomme:134-3"
+    - "videomme:263-3"
+    - "videomme:415-1"
+    - "videomme:036-1"
+    - "videomme:002-2"
+    - "videomme:262-2"
+    - "videomme:312-1"
+    - "videomme:752-2"
+    - "videomme:518-2"
+    - "videomme:339-3"
+    - "videomme:075-1"
+  tomato:
+    - "tomato:human/0214-04:992"
+    - "tomato:human/0218-00:90"
+    - "tomato:human/0570-01:363"
+    - "tomato:human/0594-01:411"
+    - "tomato:human/0599-01:413"
+    - "tomato:human/0621-01:704"
+    - "tomato:object/0241-00:632"
+    - "tomato:object/0290-00:736"
+    - "tomato:object/0340-01:900"
+    - "tomato:object/0792-00:1475"
+    - "tomato:simulated/0043-00:65"
+    - "tomato:simulated/0209-07:1169"
+  mme_videoocr:
+    - "mme_videoocr:1503"
+    - "mme_videoocr:1817"
+    - "mme_videoocr:1885"
+    - "mme_videoocr:794"
+    - "mme_videoocr:799"
+    - "mme_videoocr:836"
+    - "mme_videoocr:588"
+    - "mme_videoocr:628"
+    - "mme_videoocr:937"
+    - "mme_videoocr:774"
+    - "mme_videoocr:1045"
+    - "mme_videoocr:1344"
+  motionbench:
+    - "motionbench:xCgzqAwJ8ZBjtMWK"
+    - "motionbench:m42nditFe2pY5f1O"
+    - "motionbench:8jAYqiA5f6JpmYcA"
+    - "motionbench:vrWgWAJrh5lqLEhO"
+    - "motionbench:2NGobhhKbKLjILSk"
+    - "motionbench:THbgXquSS37yvmZX_3"
+    - "motionbench:JK9WoP4OaZh5k3nJ"
+    - "motionbench:AYmT43pevUT9TVRU"
+    - "motionbench:zdOnfC9pv4KV3fm9"
+    - "motionbench:jp40f7g34rH5FeYQ_3"
+    - "motionbench:sS543uEPMjzxIN9m_5"
+    - "motionbench:sjQzHtB0no0IMb7G_5"
+  nextqa_test_full:
+    - "nextqa:2404303400:4"
+    - "nextqa:2517097455:4"
+    - "nextqa:2876825076:3"
+    - "nextqa:3183346596:3"
+    - "nextqa:3222849599:5"
+    - "nextqa:3769768941:2"
+    - "nextqa:4853075919:8"
+    - "nextqa:5410541521:0"
+    - "nextqa:5478970215:1"
+    - "nextqa:6546241805:9"
+    - "nextqa:7694986054:5"
+    - "nextqa:8316861265:0"
+  perception_valid_full:
+    - "perception_test:video_2050:6"
+    - "perception_test:video_2293:3"
+    - "perception_test:video_2367:1"
+    - "perception_test:video_2422:0"
+    - "perception_test:video_3432:2"
+    - "perception_test:video_466:0"
+    - "perception_test:video_6739:0"
+    - "perception_test:video_682:4"
+    - "perception_test:video_6927:2"
+    - "perception_test:video_7561:0"
+    - "perception_test:video_8297:0"
+    - "perception_test:video_9976:0"

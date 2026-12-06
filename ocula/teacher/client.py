@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ocula.teacher.packet import TeacherPacket
@@ -36,7 +36,7 @@ class TeacherClientConfig:
     base_url: str
     model: str
     api_key_env: str = "OPENAI_API_KEY"
-    api_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)
     response_format: str = "json_schema"
     concurrency: int = 8
     timeout: float = 120.0

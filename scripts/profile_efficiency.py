@@ -23,7 +23,6 @@ scripts/tools/efficiency_report.py summarizes them.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -46,14 +45,14 @@ from ocula.data.eval_protocol import (
     shrink_short_side,
     validate_manifest,
 )
-from ocula.data.source_clock import decode_grouped
+from ocula.data.source_clock import MissingFrameError, decode_grouped
 from ocula.models.compress import compress, encoded_layout
 from ocula.models.lora import load_vision_lora
-from ocula.models.qwen3 import load_qwen3, weights_identity
+from ocula.models.qwen3 import load_qwen3
 from ocula.models.tower import FoveatedTower
 from ocula.rollout import AcquisitionLoop
 from ocula.training.qa import score_questions
-from ocula.utils import atomic_json, file_hash, prepare_run_dir
+from ocula.utils import atomic_json, prepare_run_dir
 from scripts import evaluate as ep
 
 STAGES = ("acquire", "select", "control", "clip_select", "answer")
@@ -218,9 +217,7 @@ def read_clip(video: dict, frames_spec: str, side: int | None):
         indices = sample_frames(pts, legal, frames_spec)
         try:
             images = decode_grouped(media, [dict(frame_index=i, pts=pts[i]) for i in indices])
-        except RuntimeError as error:
-            if "missing frame_index" not in str(error):
-                raise
+        except MissingFrameError:
             indices = sample_frames(pts, decoded_frames(media, pts, legal, cut), frames_spec)
             images = decode_grouped(media, [dict(frame_index=i, pts=pts[i]) for i in indices])
     frames = [shrink_short_side(np.asarray(images[i].convert("RGB")), side) for i in indices]
@@ -228,31 +225,22 @@ def read_clip(video: dict, frames_spec: str, side: int | None):
     return pair_clip(tensors, pts, indices, video["records"])
 
 
-def load_sample(path: Path, digest: str, per_set: int | None) -> list[dict]:
+def load_sample(manifests: Path, sample: dict[str, list[str]], per_set: int | None) -> list[dict]:
     """The sample's videos, each with only its sampled question, in sample order; `per_set` keeps
     each set's first questions (smoke runs)."""
-    if file_hash(path) != digest:
-        raise SystemExit(f"{path}: not the sample the protocol names")
-    sample = json.loads(path.read_text())
-    videos = {}
-    for bench, manifest_sha256 in sample["manifest_sha256"].items():
-        raw = (Path(sample["manifests_dir"]) / f"{bench}.jsonl").read_bytes()
-        if hashlib.sha256(raw).hexdigest() != manifest_sha256:
-            raise SystemExit(f"{bench}: the manifest changed since the sample was drawn")
-        for line in raw.decode().splitlines():
+    out = []
+    for name, uids in sample.items():
+        questions = {}
+        for line in (manifests / f"{name}.jsonl").read_text().splitlines():
             if line.strip():
                 video = json.loads(line)
-                videos[bench, video["video_id"]] = video
-    out, kept = [], {}
-    for query in sample["queries"]:
-        kept[query["set"]] = kept.get(query["set"], 0) + 1
-        if per_set is not None and kept[query["set"]] > per_set:
-            continue
-        video = dict(videos[query["set"], query["video_id"]])
-        video["records"] = [video["records"][query["record"]]]
-        if video["records"][0]["question_uid"] != query["uid"]:
-            raise SystemExit(f"{query['uid']}: the sample does not match its manifest")
-        out.append(video)
+                for index, record in enumerate(video["records"]):
+                    questions[record["question_uid"]] = (video, index)
+        for uid in uids[:per_set]:
+            if uid not in questions:
+                raise SystemExit(f"{name}: the manifest has no question {uid}")
+            video, index = questions[uid]
+            out.append(dict(video, records=[video["records"][index]]))
     validate_manifest(out)
     return out
 
@@ -285,16 +273,14 @@ def load_panel(config: dict, panel: dict, device: torch.device):
     """The panel's Reader (its adapter merged), reads and their encoders, as the evaluator builds
     them, and the weights it read."""
     model, processor = load_qwen3(config["weights"], device)
-    base = weights_identity(config["weights"])
     if panel.get("vision_lora"):
-        load_vision_lora(model, panel["vision_lora"], expected_base_identity=base)
+        load_vision_lora(model, panel["vision_lora"])
     tower = FoveatedTower(model.model.visual).to(device).eval()
     reads = {read: ep.parse_read(read) for read in panel["reads"]}
     encoders = ep.build_dup_reads(
         reads,
         model,
         tower,
-        base,
         {},
         panel.get("predictors", {}),
         initial_read=config["initial_read"],
@@ -346,7 +332,7 @@ def profile(config: dict, name: str, args) -> None:
     """Profile every read of panel `name` on the sample and write one JSON per read."""
     panel = config["panels"][name]
     config = config | panel
-    videos = load_sample(Path(config["sample"]), config["sample_sha256"], args.per_set)
+    videos = load_sample(Path(config["manifests"]), config["sample"], args.per_set)
     out = prepare_run_dir(args.out, resume=False)
     device = torch.device("cuda")
     started = dict(gpu=gpu_state(), time=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
@@ -399,12 +385,9 @@ def profile(config: dict, name: str, args) -> None:
                 weights=weights,
                 predictor=predictor,
                 sensor=dict(pixels=settings.sensor.pixels, alpha=settings.sensor.alpha),
-                sample=dict(
-                    path=config["sample"], sha256=config["sample_sha256"], questions=len(videos)
-                ),
+                sample=dict(questions=len(videos)),
                 rounds=args.rounds,
                 warmup=warmup,
-                code=dict(profiler=file_hash(__file__), evaluator=file_hash(ep.__file__)),
                 environment=dict(environment(model), started=started, finished=finished),
                 records=records[read],
             ),
@@ -419,8 +402,8 @@ def apply_overrides(config: dict, panel_name: str, args: argparse.Namespace) -> 
     panel = dict(panels[panel_name])
     if args.weights is not None:
         panel["weights"] = args.weights
-    if args.sample is not None:
-        panel["sample"] = str(args.sample)
+    if args.manifests is not None:
+        panel["manifests"] = str(args.manifests)
     if args.vision_lora is not None:
         panel["vision_lora"] = str(args.vision_lora)
     if args.predictor:
@@ -457,7 +440,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--weights", help="override the base Qwen3-VL weights path")
     parser.add_argument(
-        "--sample", type=Path, help="local copy of the sample JSON pinned by sample_sha256"
+        "--manifests", type=Path, help="the Core8 manifest directory; default: the protocol's"
     )
     parser.add_argument("--vision-lora", type=Path, help="override the panel's vision LoRA path")
     parser.add_argument(

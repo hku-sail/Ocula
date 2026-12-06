@@ -45,7 +45,8 @@ def _is_finite_number(value: object) -> bool:
 
 
 def validate_against_schema(instance: object, schema: dict[str, Any]) -> None:
-    """Pure-Python strict validator for the JSON Schema subset used by `configs/teacher/schema.json`."""
+    """Pure-Python strict validator for the JSON Schema subset used by
+    `configs/teacher/schema.json`."""
     if "anyOf" in schema:
         for branch in schema["anyOf"]:
             try:
@@ -256,21 +257,21 @@ def _record_decision(record: dict, result: TeacherResult, schema: dict, mode: st
 
 
 def _label_single_video(
-    entry,
-    indices,
-    expected,
-    client,
-    schema,
+    entry: dict[str, Any],
+    indices: list[int],
+    expected: list[str],
+    client: TeacherClient,
+    schema: dict[str, Any],
     *,
-    mode,
-    identity,
-    existing,
-    ledger_path,
-    history_frames,
-    max_long_side,
-    coarse_pixels,
-    media_root,
-    decode_threads,
+    mode: str,
+    identity: dict[str, Any],
+    existing: dict[str, Any] | None,
+    ledger_path: Path,
+    history_frames: int,
+    max_long_side: int,
+    coarse_pixels: int,
+    media_root: Path | str | None,
+    decode_threads: int,
 ) -> tuple[dict, bool]:
     if existing and all(existing.get(k) == v for k, v in identity.items()):
         record = existing

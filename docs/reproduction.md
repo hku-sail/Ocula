@@ -74,7 +74,7 @@ python -m scripts.data.build_manifest --bench videomme         --out data/core8/
 
 ### Protocol Notes
 
-- **Perception Test frame cutoff (`ocula/data/source_cutoff.py`)**: The builder requires the official `valid/cut_frame_mapping_valid.json` under the Perception Test root. The published split uses SHA-256 `3cd9ae2d56f28ba70fa80ccca04aca6481ebab1bf1099f3aabe92afad89a67f7`. It defines 362 finite cuts and 4,898 uncut clips in the validation roster. Every `perception_test` entry in `perception_valid_full.jsonl` must declare an explicit `frame_cut` dictionary (`schema: "decoded_frame_cut_v1"`, `index_basis: "decoded_presentation_order_zero_based"`, `convention: "declared_protocol_stop_exclusive"`, `video_id`, `mapping_sha256`, and `stop_exclusive`: the positive integer stop index for the 362 clipped validation videos, or `-1` where no cut applies). `scripts/evaluate.py` resolves `[0, stop_exclusive)` directly on decoded PyAV presentation timestamps (`ocula/data/source_clock.py`) and supports `zip:ARCHIVE::MEMBER` media paths out of the box.
+- **Perception Test frame cutoff (`ocula/data/source_cutoff.py`)**: The builder reads the official `valid/cut_frame_mapping_valid.json` under the Perception Test root (362 clips cut at the official frame, 4,898 uncut) and writes each clip's cut into the manifest as its `frame_cut`. `scripts/evaluate.py` applies it on the decoded presentation timestamps (`ocula/data/source_clock.py`) and reads `zip:ARCHIVE::MEMBER` media paths directly.
 - **Fixed denominators & option order**: Candidate options retain their official benchmark order (`rotation = 0`). Predictions take the argmax over restricted next-letter fp32 logits, and `option_logp_exact` stores their float64 log-softmax. Every manifest question counts in the denominator (failed clips score zero and write `.incomplete.json`, which `core8_report.py` refuses).
 - **Domain overlap**: Stage 1 uses the training splits of Perception Test and NExT-QA. Stage 2 also uses separate MotionBench caption-training videos. Evaluation source-video IDs are disjoint from both training stages.
 
@@ -96,6 +96,19 @@ Multi-GPU data-parallel evaluation is supported via `torchrun --nproc_per_node=N
 ## 4. Reproducing Tables 1 and 2 (Core8 Video QA)
 
 The Qwen3-VL runs use **Group A** (frozen pretrained `Qwen3-VL-8B-Instruct` for Dense Uniform, post-encoding token compression baselines, and sparse Uniform) and **Group B** (adapted Visual LoRA Reader shared by Center, Random, and Ocula).
+
+To check an installation before downloading the benchmarks, score the bundled clip (`assets/demo.mp4` with the README's MotionBench question) with the released checkpoints:
+
+```bash
+python -m scripts.evaluate \
+  --weights weights/Qwen3-VL-8B-Instruct \
+  --vision-lora weights/ocula-8b/vision_lora.pt \
+  --initial-read centre_warp --episode-frames 16 \
+  --manifest assets/demo_manifest.jsonl \
+  --out runs/demo \
+  --predictor ocula=weights/ocula-8b/predictor.pt \
+  --reads "pair:0.3s@256:16384|ocula:0.43"
+```
 
 ### Group A: Pretrained Frozen Qwen3-VL-8B Baselines
 
@@ -148,12 +161,11 @@ Table 1 also includes V-CAST (the released Qwen3 selector), AutoGaze (NVILA-8B-H
 
 ### Auditing Reports & Computing Paired Bootstrap Intervals
 
-Use `scripts/tools/core8_report.py` to verify report completeness, recompute every answer from `option_logp_exact` against the Core8 manifests, and compute source-parent clustered paired bootstrap intervals (`--preset paper-main`: clusters by `parent` within each benchmark, **4,000** paired draws, `seed = 47`, equal benchmark weight in macro, two-sided unrounded 95% percentile intervals `significant_95`):
+Use `scripts/tools/core8_report.py` to verify report completeness, recompute every answer from `option_logp_exact` against the Core8 manifests, and compute source-parent clustered paired bootstrap intervals (the paper's protocol, set in `configs/eval/core8.yaml`: clusters by `parent` within each benchmark, **4,000** paired draws, `seed = 47`, equal benchmark weight in macro, two-sided unrounded 95% percentile intervals `significant_95`):
 
 ```bash
 # 1. Audit and collect 0/1 correctness vectors across all 8 benchmarks (39,141 questions)
 python -m scripts.tools.core8_report collect \
-  --host local \
   --manifests data/core8/manifests \
   --out runs/core8_bits.json \
   --arm "uniform=runs/core8_frozen/{dataset}/pair_0.3s_at_256_16384.json" \
@@ -168,17 +180,12 @@ python -m scripts.tools.core8_report collect \
   --arm "ocula=runs/core8_ocula/{dataset}/pair_0.3s_at_256_16384__ocula_0.43.json"
 
 # 2. Compare accuracies (first arm minus second, in percentage points) and compute 95% CIs
-python -m scripts.tools.core8_report compare runs/core8_bits.json \
-  --arms ocula uniform --preset paper-main
-
-python -m scripts.tools.core8_report compare runs/core8_bits.json \
-  --arms ocula centre --preset paper-main
-
-python -m scripts.tools.core8_report compare runs/core8_bits.json \
-  --arms ocula random --preset paper-main
+python -m scripts.tools.core8_report compare runs/core8_bits.json --arms ocula uniform
+python -m scripts.tools.core8_report compare runs/core8_bits.json --arms ocula centre
+python -m scripts.tools.core8_report compare runs/core8_bits.json --arms ocula random
 ```
 
-Because subtle kernel differences across GPU architectures can flip borderline bf16 ties, `compare` refuses arms recorded under different `--host` tags unless `--allow-cross-host` is explicitly passed. To verify report-by-report bit-exactness across two runs on the same host (`--atol 0` default):
+Because kernel differences across GPU architectures can flip borderline bf16 ties, `compare` needs `--allow-cross-host` for arms collected on different hosts (`collect` records the machine's name; `--host` overrides it). To verify report-by-report bit-exactness across two runs on the same host (`--atol 0` default):
 
 ```bash
 python -m scripts.tools.core8_report diff \
@@ -191,63 +198,21 @@ python -m scripts.tools.core8_report diff \
 
 [`configs/eval/efficiency.yaml`](../configs/eval/efficiency.yaml) defines the single-GPU streaming efficiency protocol over a stratified 96-question sample (`12` distinct videos per Core8 benchmark, `batch = 1`, `bf16`, PyTorch SDPA, excluding video decoding). Each panel runs `2` untimed warmup questions, then profiles each of the `96` questions once under `FlopCounterMode` and `3` timed rounds with read order rotated per question and round.
 
-Rebuild the frozen 96-question roster against the eight manifests created above. Run this block from the repository root. The roster digest covers the ordered benchmark, video, record index and question UID for all 96 entries. The sample file and its manifest digests also record the local media paths, so the block writes a matching local profiler config.
-
-```bash
-python - <<'PY'
-import hashlib
-import json
-from pathlib import Path
-
-import numpy as np
-import yaml
-
-manifests = Path("data/core8/manifests")
-sample = Path("data/efficiency/sample_v1.json")
-sets = ["hrvideobench", "tempcompass", "videomme_full", "tomato", "mme_videoocr",
-        "motionbench", "nextqa_test_full", "perception_valid_full"]
-queries, digests = [], {}
-for index, name in enumerate(sets):
-    raw = (manifests / f"{name}.jsonl").read_bytes()
-    digests[name] = hashlib.sha256(raw).hexdigest()
-    videos = sorted(map(json.loads, raw.splitlines()), key=lambda v: v["video_id"])
-    rng = np.random.default_rng([20261029, index])
-    for i in sorted(rng.choice(len(videos), size=12, replace=False)):
-        v = videos[i]
-        slots = [j for j, q in enumerate(v["records"]) if q.get("task_type", "mcq") == "mcq"]
-        j = slots[int(rng.integers(len(slots)))]
-        queries.append(dict(set=name, video_id=v["video_id"], record=j,
-                            uid=v["records"][j]["question_uid"]))
-identity = json.dumps(queries, sort_keys=True, separators=(",", ":")).encode()
-if hashlib.sha256(identity).hexdigest() != "537f623dca47713039108607543837314d9b148366b9446eb0582f29007a278d":
-    raise ValueError("Core8 inputs produced a different efficiency roster")
-sample.parent.mkdir(parents=True, exist_ok=True)
-sample.write_text(json.dumps(dict(version="efficiency_sample_v1", seed=20261029,
-    per_set=12, sets=sets, manifests_dir=str(manifests.resolve()),
-    manifest_sha256=digests, queries=queries), indent=1))
-config = yaml.safe_load(Path("configs/eval/efficiency.yaml").read_text())
-config.update(sample=str(sample), sample_sha256=hashlib.sha256(sample.read_bytes()).hexdigest())
-(sample.parent / "efficiency.local.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-PY
-```
+The 96 questions are listed by UID in the protocol file; the profiler reads them from the Core8 manifests built above (pass `--manifests` if yours are not in `data/core8/manifests`).
 
 Run both panels sequentially on **one dedicated GPU** so each panel's reads share identical clock/thermal conditions against its in-panel `Uniform` anchor (`pair:0.3s@256:16384`):
 
 ```bash
 # Panel 1: Frozen Qwen3-VL-8B (Uniform, Dense Uniform, and 5 token-compression baselines)
 python -m scripts.profile_efficiency \
-  --config data/efficiency/efficiency.local.yaml \
   --panel frozen \
   --weights weights/Qwen3-VL-8B-Instruct \
-  --sample data/efficiency/sample_v1.json \
   --out runs/efficiency/frozen
 
 # Panel 2: Adapted Reader on the fast runtime (Uniform anchor, Ocula, and Random gaze)
 python -m scripts.profile_efficiency \
-  --config data/efficiency/efficiency.local.yaml \
   --panel gaze \
   --weights weights/Qwen3-VL-8B-Instruct \
-  --sample data/efficiency/sample_v1.json \
   --vision-lora weights/ocula-8b/vision_lora.pt \
   --predictor ocula=weights/ocula-8b/predictor.pt \
   --out runs/efficiency/gaze
@@ -255,7 +220,6 @@ python -m scripts.profile_efficiency \
 # Summarize per-stage means, set-stratified 95% CIs, and ratios to each panel's Uniform anchor
 python -m scripts.tools.efficiency_report \
   runs/efficiency/frozen runs/efficiency/gaze \
-  --config data/efficiency/efficiency.local.yaml \
   --out runs/efficiency/summary.json
 ```
 
@@ -301,7 +265,7 @@ python -m scripts.evaluate \
 
 ### Placement Proposal & Control Transforms
 
-For historical or ablation exports saved with `uniform` episode starts (`initial_read="uniform"`), two deterministic utilities derive controlled `--label-set` files on the exact exported frame roster:
+For exports saved with `uniform` episode starts (`initial_read="uniform"`), two deterministic utilities derive controlled `--label-set` files on the exact exported frame roster:
 
 ```bash
 # Convert a uniform-reset export into a centre-warp reset replay ledger

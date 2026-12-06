@@ -65,16 +65,10 @@ from ocula.data.eval_protocol import (
 )
 from ocula.data.labels import GazeLabel, load_labels
 from ocula.data.mcq import LETTERS, score_option_logits
-from ocula.data.source_clock import decode_grouped
+from ocula.data.source_clock import MissingFrameError, decode_grouped
 from ocula.models.compress import COMPRESS_VERSION, Compression, compress, encoded_layout
 from ocula.models.geometry import SensorConfig, planned_raster, raster_plan, sensor_layout
-from ocula.models.qwen3 import (
-    NATIVE_PAIR,
-    EmbeddedReader,
-    FoveatedEncoder,
-    load_qwen3,
-    weights_identity,
-)
+from ocula.models.qwen3 import NATIVE_PAIR, EmbeddedReader, FoveatedEncoder, load_qwen3
 from ocula.models.tower import FoveatedTower
 from ocula.training.qa import score_questions
 from ocula.utils import (
@@ -365,17 +359,16 @@ def load_predictor(
     sensor,
     model,
     tower,
-    base: str,
     device,
     *,
     allow_sensor_transfer: bool = False,
 ):
     """A trained predictor reading through this run's tower at the read's own sensor, rebuilt from
-    its checkpoint's contract (loop_from_checkpoint), which this run's weights and adapter must
+    its checkpoint's contract (loop_from_checkpoint), which this run's tower and adapter must
     match."""
     from ocula.training.predictor import loop_from_checkpoint
 
-    policy, _ = loop_from_checkpoint(checkpoint, model, tower, weights_id=base, device=device)
+    policy, _ = loop_from_checkpoint(checkpoint, model, tower, device=device)
     trained = policy.encoder.sensor
     if trained != sensor and not allow_sensor_transfer:
         raise ValueError(f"a shared read needs the predictor's sensor {trained}, got {sensor}")
@@ -461,9 +454,7 @@ def score_video(
 
         try:
             return run(legal)
-        except RuntimeError as error:
-            if "missing frame_index" not in str(error):
-                raise
+        except MissingFrameError:
             return run(decoded_frames(media, pts, legal, cut))
 
 
@@ -569,7 +560,6 @@ def build_dup_reads(
     reads: dict,
     model,
     tower,
-    base: str,
     label_sets: dict,
     predictors: dict | None = None,
     *,
@@ -590,7 +580,7 @@ def build_dup_reads(
                 name, seed = control
                 if name == "warp-alpha0" and sensor.alpha != 0:
                     raise ValueError("warp-alpha0 requires an explicit :0 read strength")
-                encoder = FoveatedEncoder(model, tower, sensor, weights_id=base)
+                encoder = FoveatedEncoder(model, tower, sensor)
                 loop = Loop(
                     None, episode_frames, control=name, seed=seed, initial_read=initial_read
                 )
@@ -601,7 +591,6 @@ def build_dup_reads(
                 sensor,
                 model,
                 tower,
-                base,
                 model.device,
                 allow_sensor_transfer=allow_sensor_transfer,
             )
@@ -614,7 +603,8 @@ def build_dup_reads(
             step = None if clock is None else 2 * clock
             if step is None or not math.isclose(step, policy.nominal_dt):
                 raise ValueError(
-                    f"{read}: the reader's observation clock must be the predictor's {policy.nominal_dt} s"
+                    f"{read}: the reader's observation clock must be the predictor's "
+                    f"{policy.nominal_dt} s"
                 )
             out[read] = (
                 policy.encoder,
@@ -630,7 +620,7 @@ def build_dup_reads(
                 kind,
             )
             continue
-        encoder = FoveatedEncoder(model, tower, sensor, weights_id=base)
+        encoder = FoveatedEncoder(model, tower, sensor)
         placements = (
             uniform_placements(sensor)
             if kind == "uniform"
@@ -835,7 +825,6 @@ class Scoring:
     rows: dict[str, list[dict]]
     failures: list[dict]
     runtime: dict
-    weights_identity: str
     vision_lora: dict | None
 
 
@@ -843,12 +832,11 @@ def score_manifest(args, reads: dict, label_sets: dict, videos, rank, world, dev
     """Load the Reader, build every read and score this rank's share of the videos, each video's
     reads together; a video that fails is recorded with its questions and skipped."""
     model, processor = load_qwen3(args.weights, device)
-    base = weights_identity(args.weights)
     vision_lora = None
     if args.vision_lora:
         from ocula.models.lora import load_vision_lora
 
-        meta = load_vision_lora(model, args.vision_lora, expected_base_identity=base)
+        meta = load_vision_lora(model, args.vision_lora)
         vision_lora = dict(
             path=str(args.vision_lora.resolve()), sha256=file_hash(args.vision_lora), meta=meta
         )
@@ -859,7 +847,6 @@ def score_manifest(args, reads: dict, label_sets: dict, videos, rank, world, dev
         reads,
         model,
         tower,
-        base,
         label_sets,
         args.predictor,
         initial_read=args.initial_read,
@@ -904,7 +891,7 @@ def score_manifest(args, reads: dict, label_sets: dict, videos, rank, world, dev
     runtime = dict(
         requested=args.runtime, name=actual_runtime, ranks=gather([execution.metadata], world)
     )
-    return Scoring(encoders, results, gather(failures, world), runtime, base, vision_lora)
+    return Scoring(encoders, results, gather(failures, world), runtime, vision_lora)
 
 
 def write_reports(args, reads: dict, videos, scoring: Scoring, rank, world) -> None:
@@ -946,7 +933,6 @@ def write_reports(args, reads: dict, videos, scoring: Scoring, rank, world) -> N
             manifest=str(args.manifest.resolve()),
             manifest_sha256=file_hash(args.manifest),
             weights=args.weights,
-            weights_identity=scoring.weights_identity,
             execution_runtime=scoring.runtime,
             label_sets={k: dict(path=v, sha256=file_hash(v)) for k, v in args.label_set.items()},
             videos=len(videos),
@@ -959,7 +945,13 @@ def write_reports(args, reads: dict, videos, scoring: Scoring, rank, world) -> N
         text = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         name = f"{read_name(read)}{'.incomplete' if scoring.failures else ''}.json"
         atomic_write(args.out / name, (text + "\n").encode("utf-8"))
-        print(read_name(read), json.dumps(summary)[:300], flush=True)
+        overall = summary["overall"]
+        tokens = "n/a" if summary["tokens"] is None else f"{summary['tokens']:.1f}"
+        print(
+            f"{read_name(read)}: acc {overall['acc']:.2f} "
+            f"({overall['answered']}/{overall['n']} questions answered), {tokens} visual tokens",
+            flush=True,
+        )
 
 
 def main() -> None:

@@ -11,7 +11,13 @@ import pytest
 
 from ocula.data import source_clock
 from ocula.data.eval_protocol import uniform_indices
-from ocula.data.source_clock import decode_grouped, decode_selected, inspect_video, output_pts
+from ocula.data.source_clock import (
+    MissingFrameError,
+    decode_grouped,
+    decode_selected,
+    inspect_video,
+    output_pts,
+)
 from tests.fakes import write_video
 
 
@@ -138,6 +144,17 @@ def test_missing_pts_after_reopen_still_fails_without_nearest_frame(monkeypatch)
         source_clock.decode_sequence("fake", [dict(frame_index=1, pts=1.0)])
     assert len(opens) == 2
     assert conversions == []
+
+
+@pytest.mark.parametrize("decoder", [decode_selected, source_clock.decode_sequence, decode_grouped])
+def test_a_frame_the_decoder_never_outputs_is_a_missing_frame_error(tmp_path, decoder):
+    path = tmp_path / "ramp.mp4"
+    write_video(path, 12, size=32)
+    pts = inspect_video(path)["pts"]
+    past_the_end = dict(frame_index=12, pts=2 * pts[-1] - pts[-2])
+    with pytest.raises(MissingFrameError, match="missing frame_index 12") as error:
+        decoder(str(path), [dict(frame_index=0, pts=pts[0]), past_the_end])
+    assert str(error.value).startswith(f"{path}: ")
 
 
 def test_no_pixel_decode_after_last_selected_frame(monkeypatch):

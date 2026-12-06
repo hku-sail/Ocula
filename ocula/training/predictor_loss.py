@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
 from pathlib import Path
 
 import torch
@@ -84,7 +85,9 @@ def c1_terms(
     return routing_ce, nll
 
 
-def ranked_candidates(candidates):
+def ranked_candidates(
+    candidates: Sequence[tuple[float, ...]],
+) -> tuple[tuple[tuple[float, ...], ...], Tensor]:
     """Canonical distinct points and a declared, tie-aware reciprocal-rank prior.
 
     Importance determines order and ties only. Exact duplicate points keep their
@@ -109,7 +112,11 @@ def ranked_candidates(candidates):
     return values, weights / weights.sum()
 
 
-def ranked_supervision(predictor, distribution, candidates):
+def ranked_supervision(
+    predictor: GazePredictor,
+    distribution: PositionDistribution,
+    candidates: Sequence[tuple[float, ...]],
+) -> tuple[Tensor, Tensor, dict]:
     """Full-cell CE plus a per-cell acceptable latent-point set likelihood.
 
     Routing mass is the sum of the declared candidate weights in each covering
@@ -155,7 +162,7 @@ def ranked_supervision(predictor, distribution, candidates):
     return routing, coordinate, stats
 
 
-def load_candidates(path, entries):
+def load_candidates(path: Path | str, entries: Sequence[dict]) -> dict[tuple, dict[int, tuple]]:
     """Each entry's ranked candidates (x, y, importance, changing) by decision frame, from the JSONL
     at `path`, which scripts/data/build_predictor_split.py checked against the labels."""
     selected = {tuple(e["video"]) for e in entries}
@@ -171,7 +178,7 @@ def load_candidates(path, entries):
     }
 
 
-def mirror_candidates(decisions):
+def mirror_candidates(decisions: dict[int, tuple]) -> dict[int, tuple]:
     """The candidates mirrored left-right (x to 1 - x)."""
     return {
         n: tuple((1 - x, y, importance, changing) for x, y, importance, changing in values)

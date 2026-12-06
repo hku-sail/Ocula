@@ -1,9 +1,9 @@
-"""Encode-then-compress reads: a uniform read encodes a nested, denser grid, then one map reduces its
-Reader tokens (the merger output and every DeepStack stream alike) before the language model.
+"""Encode-then-compress reads: a uniform read encodes a nested, denser grid, then one map reduces
+its Reader tokens (the merger output and every DeepStack stream alike) before the language model.
 
-A compressed observation keeps the Reader's contract: its layout gives each kept token's source centre
-and the grid whose units place it (EmbeddedReader.prefix), so selected tokens keep their encoded
-positions and pooled tokens sit at their groups' centres on the encoded grid.
+A compressed observation keeps the Reader's contract: its layout gives each kept token's source
+centre and the grid whose units place it (EmbeddedReader.prefix), so selected tokens keep their
+encoded positions and pooled tokens sit at their groups' centres on the encoded grid.
 """
 
 from __future__ import annotations

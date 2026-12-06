@@ -103,7 +103,6 @@ def test_unused_predictor_flag_resolves_auto_to_reference(monkeypatch):
         reads,
         SimpleNamespace(device="cuda:0"),
         None,
-        "w",
         {},
         {"ocula": "unused.pt"},
         initial_read="centre_warp",
@@ -180,7 +179,6 @@ def test_cli_runs_single_process_cpu_auto_as_reference(tmp_path, monkeypatch):
         "load_qwen3",
         lambda *_: (SimpleNamespace(model=SimpleNamespace(visual=None)), None),
     )
-    monkeypatch.setattr(evaluate, "weights_identity", lambda *_: "tiny")
 
     class Tower:
         def to(self, *_):
@@ -231,7 +229,6 @@ def test_auto_with_compiled_flow_opens_optimized_flow_once_even_with_learned_pol
         "load_qwen3",
         lambda *_: (SimpleNamespace(model=SimpleNamespace(visual=None)), None),
     )
-    monkeypatch.setattr(evaluate, "weights_identity", lambda *_: "tiny")
 
     class Tower:
         def to(self, *_):

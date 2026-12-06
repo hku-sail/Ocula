@@ -339,7 +339,17 @@ class PredictorGraphRuntime:
         cache.setup_allocated_delta_bytes += torch.cuda.memory_allocated(device) - allocated
         return entry
 
-    def forward(self, predictor, observation, state, *, dt, horizon, elapsed, readout=True):
+    def forward(
+        self,
+        predictor: GazePredictor,
+        observation: Observation,
+        state: PredictorState,
+        *,
+        dt: float,
+        horizon: float,
+        elapsed: float,
+        readout: bool = True,
+    ) -> tuple[dict | None, Tensor, Tensor]:
         """``predictor(observation, state, ...)``, its readout replayed from a CUDA graph."""
         if torch.is_grad_enabled():
             raise RuntimeError("predictor graph requires torch.no_grad()")

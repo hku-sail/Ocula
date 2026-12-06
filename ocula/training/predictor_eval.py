@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -11,6 +12,10 @@ from ocula.data.acquisition import load_acquisition_manifest
 from ocula.data.labels import load_labels
 from ocula.training.predictor_loss import load_candidates, pair_episode
 from ocula.utils import capture_rng, gather, restore_rng, seeded
+
+if TYPE_CHECKING:
+    from ocula.rollout import AcquisitionLoop
+    from ocula.training.predictor import PredictorConfig
 
 VERSION = "predictor_parent_dev_v1"
 EPISODE_FRAMES = 16
@@ -24,7 +29,7 @@ class PredictorDev:
     identity: dict
 
 
-def load_predictor_dev(config) -> PredictorDev | None:
+def load_predictor_dev(config: PredictorConfig) -> PredictorDev | None:
     """The frozen DEV set the configuration names, or None."""
     if config.dev_manifest is None:
         return None
@@ -78,7 +83,13 @@ def summarize_dev(rows: list[dict], entries: list[dict]) -> dict:
 
 @torch.no_grad()
 def evaluate_predictor_dev(
-    loop, config, dev: PredictorDev, *, step: int, rank: int, world: int
+    loop: AcquisitionLoop,
+    config: PredictorConfig,
+    dev: PredictorDev,
+    *,
+    step: int,
+    rank: int,
+    world: int,
 ) -> dict:
     """A deterministic visit-0 window per entry, without changing training state or RNG."""
     from ocula.training.predictor import load_window

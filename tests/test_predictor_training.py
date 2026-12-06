@@ -380,7 +380,7 @@ def test_checkpoint_loads_strictly_through_both_entries(tiny_stack, tmp_path, mo
 
     loads.clear()
     restored, restored_payload = tr.loop_from_checkpoint(
-        path, encoder.model, encoder.tower, weights_id="tiny", device="cpu"
+        path, encoder.model, encoder.tower, device="cpu"
     )
     assert len(loads) == 1
     assert restored_payload["kind"] == CHECKPOINT_KIND
@@ -443,7 +443,7 @@ def test_checkpoint_loads_strictly_through_both_entries(tiny_stack, tmp_path, mo
                     encoder=dict(p["contract"]["encoder"], vision_lora_id="other-adapter"),
                 ),
             ),
-            "another contract",
+            r"another contract \(differs in: encoder\.vision_lora_id\)",
         ),
         (
             lambda p: dict(
@@ -473,7 +473,7 @@ def test_checkpoint_entries_reject_malformed_headers_and_mismatched_contracts(
     with pytest.raises(ValueError, match=error):
         tr.load_checkpoint(loop, path)
     with pytest.raises(ValueError, match=error):
-        tr.loop_from_checkpoint(path, encoder.model, encoder.tower, weights_id="tiny", device="cpu")
+        tr.loop_from_checkpoint(path, encoder.model, encoder.tower, device="cpu")
 
 
 def test_window_cycle_exhausts_legal_starts_and_resumes_statelessly():

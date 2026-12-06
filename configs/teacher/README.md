@@ -71,11 +71,10 @@ python -m scripts.label_teacher \
   to an atomic per-video ledger. A transport failure stops the run. After restoring
   the endpoint, use `--resume` to request the outstanding decisions. Reuse requires
   the same entry, mode, prompt, schema, model, service host and route, generation settings, and image
-  settings. Ledgers predating these identity checks are collected again once.
-  Inspect the ledger when every response for a video was quarantined.
+  settings. Inspect the ledger when every response for a video was quarantined.
 - **Projection.** The default `--mode pair` exports first-slot labels for native
   pairs and their held-fixation ranking. Use `--mode single` to collect
   single-frame rankings on the full decision clock after warmup.
-- **Pre-labeled official training annotations**: sanitized labels for all
+- **Pre-labeled official training annotations**: labels for all
   `9,003` Stage-2 clips from `8,998` distinct source videos (`388,173` labeled native-pair decisions) are published
   at [`Ocula-ASP/Ocula-Train`](https://huggingface.co/datasets/Ocula-ASP/Ocula-Train).

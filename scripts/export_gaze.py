@@ -34,8 +34,8 @@ from ocula.data.eval_protocol import (
     video_parent,
 )
 from ocula.data.labels import write_labels
-from ocula.data.source_clock import decode_grouped
-from ocula.models.qwen3 import load_qwen3, weights_identity
+from ocula.data.source_clock import MissingFrameError, decode_grouped
+from ocula.models.qwen3 import load_qwen3
 from ocula.models.tower import FoveatedTower
 from ocula.rollout import RESET_VERSION
 from ocula.training.predictor import loop_from_checkpoint
@@ -55,9 +55,7 @@ def export_video(loop, video, args) -> dict:
 
         try:
             return run(legal)
-        except RuntimeError as error:
-            if "missing frame_index" not in str(error):
-                raise
+        except MissingFrameError:
             return run(decoded_frames(media, pts, legal, cut))
 
 
@@ -122,16 +120,15 @@ def shared_loop_rollouts(loop, media, pts, legal, args) -> dict:
 
 def load_predictor(checkpoint: str, weights: str, vision_lora: str | None, device):
     """The loop of `checkpoint` reading through the base `weights` with the merged
-    `vision_lora`, if given; its contract must name both (loop_from_checkpoint)."""
+    `vision_lora`, if given; its contract must name that adapter (loop_from_checkpoint)."""
     model, _ = load_qwen3(weights, device)
-    base = weights_identity(weights)
     if vision_lora:
         from ocula.models.lora import load_vision_lora
 
-        load_vision_lora(model, vision_lora, expected_base_identity=base)
+        load_vision_lora(model, vision_lora)
     tower = FoveatedTower(model.model.visual).to(device)
     tower.eval()
-    loop, _ = loop_from_checkpoint(checkpoint, model, tower, weights_id=base, device=device)
+    loop, _ = loop_from_checkpoint(checkpoint, model, tower, device=device)
     return loop
 
 

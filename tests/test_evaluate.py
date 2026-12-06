@@ -17,6 +17,7 @@ from ocula.data.acquisition import Clip
 from ocula.data.eval_protocol import parse_frames
 from ocula.data.labels import GazeLabel
 from ocula.data.mcq import answer_token_ids
+from ocula.data.source_clock import MissingFrameError
 from ocula.models import geometry
 from ocula.models.compress import Compression
 from ocula.models.geometry import Layout, SampledLayout, SensorConfig, render, sensor_layout
@@ -123,7 +124,7 @@ def test_a_missing_frame_rescores_on_the_decoded_frames_and_rows_record_the_cut(
     def scores(_video, _reads, _media, _pts, legal, *_):
         calls.append(list(legal))
         if len(calls) == 1:
-            raise RuntimeError("missing frame_index fixture")
+            raise MissingFrameError("missing frame_index fixture")
         return {"r": [{"sampling": {}}]}
 
     monkeypatch.setattr(eval_mod, "score_frames", scores)
@@ -207,10 +208,10 @@ def test_a_shared_read_refuses_a_predictor_trained_at_another_sensor(monkeypatch
     predictor = SimpleNamespace(encoder=SimpleNamespace(sensor=SensorConfig(pixels=8192)))
     monkeypatch.setattr(trainer, "loop_from_checkpoint", lambda *a, **k: (predictor, {}))
     with pytest.raises(ValueError, match="predictor's sensor"):
-        eval_mod.load_predictor("k.pt", SensorConfig(pixels=16384), None, None, "b", "cpu")
+        eval_mod.load_predictor("k.pt", SensorConfig(pixels=16384), None, None, "cpu")
     with pytest.raises(ValueError, match="only changes alpha"):
         eval_mod.load_predictor(
-            "k.pt", SensorConfig(pixels=16384), None, None, "b", "cpu", allow_sensor_transfer=True
+            "k.pt", SensorConfig(pixels=16384), None, None, "cpu", allow_sensor_transfer=True
         )
 
 
@@ -224,13 +225,13 @@ def test_a_predictor_reads_pairs_on_its_trained_clock(monkeypatch):
     model = type("Model", (), dict(device="cpu"))()
     good = "pair:0.3s@64:16384|s:0.26"
     built = eval_mod.build_dup_reads(
-        {good: parse_read(good)}, model, None, "b", {}, {"s": "k.pt"}, initial_read="uniform"
+        {good: parse_read(good)}, model, None, {}, {"s": "k.pt"}, initial_read="uniform"
     )
     assert isinstance(built[good][2], eval_mod.Loop) and built[good][2].chunk == 16
     bad = "pair:0.6s@64:16384|s:0.26"
     with pytest.raises(ValueError, match="observation clock"):
         eval_mod.build_dup_reads(
-            {bad: parse_read(bad)}, model, None, "b", {}, {"s": "k.pt"}, initial_read="uniform"
+            {bad: parse_read(bad)}, model, None, {}, {"s": "k.pt"}, initial_read="uniform"
         )
 
 
@@ -247,18 +248,17 @@ def test_loaded_predictor_is_rebuilt_from_its_contract_and_frozen(tiny_stack, tm
         dict(kind=CHECKPOINT_KIND, contract=trained.contract(), state_dict=model.state_dict()),
         path,
     )
-    loop = eval_mod.load_predictor(
-        str(path), encoder.sensor, encoder.model, encoder.tower, "tiny", "cpu"
-    )
+    loop = eval_mod.load_predictor(str(path), encoder.sensor, encoder.model, encoder.tower, "cpu")
     assert loop.contract() == trained.contract() and loop.decode_mode == "ranked_ior"
     loaded = loop.predictor.state_dict()
     assert all(torch.equal(loaded[k], v) for k, v in model.state_dict().items())
     assert not loop.training
     assert all(not parameter.requires_grad for parameter in loop.predictor.parameters())
-    with pytest.raises(ValueError, match="another contract"):
-        eval_mod.load_predictor(
-            str(path), encoder.sensor, encoder.model, encoder.tower, "other", "cpu"
-        )
+    encoder.model._ocula_vision_lora_id = "another adapter"
+    with pytest.raises(
+        ValueError, match=r"another contract \(differs in: encoder\.vision_lora_id\)"
+    ):
+        eval_mod.load_predictor(str(path), encoder.sensor, encoder.model, encoder.tower, "cpu")
 
 
 @pytest.mark.parametrize("runtime_name", ["reference", "fast"])
@@ -379,7 +379,7 @@ def test_adapted_predictor_loading_binds_reader_and_explicit_alpha_transfer(tiny
     spec = str(checkpoint)
     target = replace(config.sensor, alpha=0.60)
     transferred = eval_mod.load_predictor(
-        spec, target, model, tower, "tiny", "cpu", allow_sensor_transfer=True
+        spec, target, model, tower, "cpu", allow_sensor_transfer=True
     )
     assert transferred.encoder.sensor.alpha == 0.60 and encoder.sensor.alpha == 0.43
     assert transferred.initial_read == "centre_warp"
@@ -521,7 +521,7 @@ def test_build_controls_follow_the_initial_read_and_enforce_alpha0(monkeypatch):
     controls = dict(zero="warp-alpha0", centre="centre", random="seededrandom:9")
     for initial_read in ("uniform", "centre_warp"):
         built = eval_mod.build_dup_reads(
-            reads, None, None, "w", {}, controls, initial_read=initial_read, episode_frames=3
+            reads, None, None, {}, controls, initial_read=initial_read, episode_frames=3
         )
         assert built["zero"][2].control == "warp-alpha0"
         assert built["random"][2].seed == 9
@@ -533,7 +533,7 @@ def test_build_controls_follow_the_initial_read_and_enforce_alpha0(monkeypatch):
     invalid = {"zero": eval_mod.parse_read("pair:0.3s@8:4096|zero:0.1")}
     with pytest.raises(ValueError, match="explicit :0"):
         eval_mod.build_dup_reads(
-            invalid, None, None, "w", {}, dict(zero="warp-alpha0"), initial_read="uniform"
+            invalid, None, None, {}, dict(zero="warp-alpha0"), initial_read="uniform"
         )
 
 
@@ -545,7 +545,7 @@ def test_replays_follow_the_initial_read(monkeypatch):
     reads = {"pair:0.3s@8:4096|replay:0.43": eval_mod.parse_read("pair:0.3s@8:4096|replay:0.43")}
     for initial_read, first in (("uniform", False), ("centre_warp", True)):
         ((_, settings, place, kind),) = eval_mod.build_dup_reads(
-            reads, None, None, "w", dict(replay=labels), initial_read=initial_read, episode_frames=2
+            reads, None, None, dict(replay=labels), initial_read=initial_read, episode_frames=2
         ).values()
         assert kind == "replay" and settings.initial_read == initial_read
         assert settings.sensor == SensorConfig(pixels=4096, alpha=0.43, radius=0.1)
@@ -568,7 +568,7 @@ def test_a_learned_policy_with_another_initial_read_is_refused(monkeypatch):
     reads = {
         name: eval_mod.parse_read(f"pair:0.3s@8:4096|{name}:0.1") for name in ("gaze", "centre")
     }
-    args = (reads, SimpleNamespace(device="cpu"), None, "w", {}, dict(gaze="k.pt", centre="centre"))
+    args = (reads, SimpleNamespace(device="cpu"), None, {}, dict(gaze="k.pt", centre="centre"))
     with pytest.raises(ValueError, match="trained with uniform resets"):
         eval_mod.build_dup_reads(*args, initial_read="centre_warp")
     built = eval_mod.build_dup_reads(*args, initial_read="uniform", episode_frames=3)
@@ -683,7 +683,6 @@ def stub_cli(monkeypatch, tmp_path, score_video, *flags):
         "load_qwen3",
         lambda *_: (SimpleNamespace(model=SimpleNamespace(visual=None)), None),
     )
-    monkeypatch.setattr(eval_mod, "weights_identity", lambda *_: "weights")
 
     class Tower:
         def to(self, *_):
@@ -712,18 +711,27 @@ def failed(*_, **__):
     raise RuntimeError("decoder failed")
 
 
-def test_cli_rejects_a_baseline_adapter_bound_to_another_base(monkeypatch, tmp_path):
-    path = tmp_path / "adapter.pt"
-    torch.save(dict(meta=dict(base_identity="other")), path)
-    stub_cli(monkeypatch, tmp_path, failed, "--vision-lora", str(path))
-    with pytest.raises(ValueError, match="another base model"):
+def test_cli_loads_an_adapter_whatever_base_it_records(monkeypatch, tmp_path, tiny_qwen):
+    model, _ = tiny_qwen
+    clean = copy.deepcopy(model)
+    add_vision_lora(model, 2, 4)
+    adapter = tmp_path / "adapter.pt"
+    save_vision_lora(model, adapter, dict(rank=2, alpha=4, base_identity="another base"))
+    output = stub_cli(monkeypatch, tmp_path, failed, "--vision-lora", str(adapter))
+    monkeypatch.setattr(eval_mod, "load_qwen3", lambda *_: (clean, None))
+    with pytest.raises(SystemExit, match="incomplete evaluation"):
         eval_mod.main()
+    assert clean._ocula_vision_lora_id == file_hash(adapter)
+    result = json.loads((output / "pair_4_8192.incomplete.json").read_text())
+    assert result["vision_lora"]["meta"]["base_identity"] == "another base"
 
 
-def test_cli_failure_writes_fixed_denominator_report_then_exits(monkeypatch, tmp_path):
+def test_cli_failure_writes_fixed_denominator_report_then_exits(monkeypatch, tmp_path, capsys):
     output = stub_cli(monkeypatch, tmp_path, failed)
     with pytest.raises(SystemExit, match="incomplete evaluation"):
         eval_mod.main()
+    line = "pair_4_8192: acc 0.00 (0/2 questions answered), n/a visual tokens"
+    assert line in capsys.readouterr().out.splitlines()
     assert not (output / "pair_4_8192.json").exists()  # no complete report
     text = (output / "pair_4_8192.incomplete.json").read_text()
     assert text.count("\n") == 1  # compact JSON, one line
@@ -731,10 +739,32 @@ def test_cli_failure_writes_fixed_denominator_report_then_exits(monkeypatch, tmp
     assert not result["complete"] and result["summary"]["overall"]["n"] == 2
     assert result["summary"]["coverage"]["fraction"] == 0
     assert result["failures"][0]["question_uids"] == ["q0", "q1"]
-    assert result["weights_identity"] == "weights"
+    assert "weights_identity" not in result
     assert result["execution_runtime"]["requested"] == "auto"
     assert result["execution_runtime"]["name"] == "reference"
     assert "compiled_flow" not in result["execution_runtime"]["ranks"][0]
+
+
+def test_cli_prints_each_reads_accuracy_and_tokens(monkeypatch, tmp_path, capsys):
+    def score(video, *_, **__):
+        rows = [
+            dict(
+                uid=record["question_uid"],
+                bench=video["bench"],
+                video=video["video_id"],
+                correct=float(i == 0),
+                visual_tokens=64 + 3 * i,
+                seconds=1.0,
+            )
+            for i, record in enumerate(video["records"])
+        ]
+        return {"pair:4:8192": rows}
+
+    output = stub_cli(monkeypatch, tmp_path, score)
+    eval_mod.main()
+    assert (output / "pair_4_8192.json").exists()
+    line = "pair_4_8192: acc 50.00 (2/2 questions answered), 65.5 visual tokens"
+    assert line in capsys.readouterr().out.splitlines()
 
 
 def test_compiled_flow_wraps_the_reference_scoring(monkeypatch, tmp_path, capsys):

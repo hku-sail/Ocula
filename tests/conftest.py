@@ -20,11 +20,7 @@ PROCESSOR_FILES = (
     "merges.txt",
     "vocab.json",
 )
-PROCESSOR = Path(
-    os.environ.get("OCULA_LOCAL_PROCESSOR")
-    or os.environ.get("QWEN3_LOCAL_PROCESSOR")
-    or "weights/Qwen3-VL-8B-Instruct"
-)
+PROCESSOR = Path(os.environ.get("OCULA_LOCAL_PROCESSOR") or "weights/Qwen3-VL-8B-Instruct")
 
 
 @pytest.fixture(scope="session")
@@ -38,11 +34,7 @@ def _tiny_qwen_template():
             f"local Qwen3 processor incomplete at {PROCESSOR} (missing: {', '.join(missing)}); "
             "set OCULA_LOCAL_PROCESSOR"
         )
-        if (
-            os.environ.get("CI")
-            or os.environ.get("OCULA_LOCAL_PROCESSOR")
-            or os.environ.get("QWEN3_LOCAL_PROCESSOR")
-        ):
+        if os.environ.get("CI") or os.environ.get("OCULA_LOCAL_PROCESSOR"):
             pytest.fail(message)
         pytest.skip(f"{message}; no downloads in tests")
     torch.set_num_threads(1)

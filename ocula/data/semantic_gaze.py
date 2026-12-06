@@ -12,9 +12,7 @@ import math
 from collections import Counter
 from pathlib import Path
 
-from ocula.data.acquisition import (
-    contract_hash,
-)
+from ocula.data.acquisition import contract_hash, reader_clock
 
 VERSION = "semantic_gaze_v1"
 SOURCE = "causal_semantic_gaze_v1"
@@ -34,11 +32,6 @@ def validate_response(response: dict) -> None:
     for value in (*point.values(), response["confidence"]):
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
             raise ValueError("semantic coordinates/confidence must be finite numbers in [0,1]")
-
-
-def reader_frames(entry: dict) -> list[dict]:
-    plan = entry["plan"]
-    return [plan["selected"][i] for i in plan["reader_indices"]]
 
 
 def validate_semantic_labels(path: Path | str, entries: list[dict], protocol: dict) -> dict:
@@ -62,7 +55,7 @@ def validate_semantic_labels(path: Path | str, entries: list[dict], protocol: di
             raise ValueError("semantic label video outside entries/protocol or duplicated")
         seen.add(key)
         entry, chosen = by_video[key], selected[key]
-        clock = reader_frames(entry)
+        clock = reader_clock(entry)
         expected_clock = [dict(frame_index=r["frame_index"], pts=r["pts"]) for r in clock]
         if (
             row.get("source") != SOURCE

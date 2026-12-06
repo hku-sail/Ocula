@@ -33,7 +33,7 @@ class FastInferenceRuntime:
         """The policy that runs in place of `policy`."""
         return self._policies[policy]
 
-    def identity(self):
+    def identity(self) -> dict:
         """Versions and settings of the runtime and its parts (the evaluator's execution
         configuration)."""
         return dict(
@@ -44,7 +44,7 @@ class FastInferenceRuntime:
         )
 
     @property
-    def stats(self):
+    def stats(self) -> dict:
         """Counters of the runtime's parts so far (the evaluator records them per rank)."""
         return dict(
             policies=len(self._policies),

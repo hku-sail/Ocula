@@ -3,6 +3,7 @@ source clock, frame sampling, native pairs and media access."""
 
 import copy
 import itertools
+import json
 import math
 import os
 import zipfile
@@ -68,6 +69,16 @@ def test_manifest_rejects_question_windows():
         validate_manifest(windowed)
 
 
+def test_the_demo_manifest_is_valid_and_names_the_bundled_clip():
+    # docs/reproduction.md §4 scores it to check an installation.
+    repo = Path(__file__).resolve().parents[1]
+    lines = (repo / "assets/demo_manifest.jsonl").read_text().splitlines()
+    videos = [json.loads(line) for line in lines if line]
+    validate_manifest(videos)
+    assert [video["media"] for video in videos] == ["assets/demo.mp4"]
+    assert (repo / "assets/demo.mp4").is_file()
+
+
 def test_complete_scores_require_full_finite_roster():
     records = cohort()[0]["records"]
     rows = [dict(uid=f"q{i}", correct=1.0, logp=-0.2, visual_tokens=8) for i in range(2)]
@@ -111,7 +122,7 @@ def test_sampling_receipt_exposes_retrospective_clock_thinning():
 def test_strict_perception_preflight_requires_review_even_for_no_cut():
     videos = cohort()
     videos[0].update(bench="perception_test", video_id="video_1")
-    with pytest.raises(ValueError, match="explicit frame_cut review"):
+    with pytest.raises(ValueError, match="need a frame_cut"):
         validate_manifest(videos)
     videos[0]["frame_cut"] = dict(
         schema=CUT_SCHEMA,

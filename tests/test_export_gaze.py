@@ -27,7 +27,7 @@ def test_perception_export_rejects_missing_cut_contract_before_decode(monkeypatc
     monkeypatch.setattr(
         export, "local_media", lambda p, media_root=None: pytest.fail("must validate before media")
     )
-    with pytest.raises(ValueError, match="explicit frame_cut review"):
+    with pytest.raises(ValueError, match="need a frame_cut"):
         export.export_video(None, dict(bench="perception_test", media="v"), args())
 
 

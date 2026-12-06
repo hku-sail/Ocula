@@ -40,7 +40,8 @@ READER_VERSION = "qwen3_embedded_reader_v1"
 PATCHES_PER_TOKEN = 4  # 2 x 2 merge
 TIMESTAMP_HZ = 100.0
 VISION_BLOCK = "<|vision_start|><|video_pad|><|vision_end|>"
-# An observation is a native pair of consecutive frames read at one shared gaze and layout (tower.py).
+# An observation is a native pair of consecutive frames read at one shared gaze and
+# layout (tower.py).
 NATIVE_PAIR = "native_pair_shared_gaze_mean_difference_v1"
 
 
@@ -134,7 +135,7 @@ class FoveatedEncoder:
         tower: FoveatedTower,
         sensor: SensorConfig,
         *,
-        weights_id: str,
+        weights_id: str | None = None,
         tap_blocks: tuple[int, ...] = (24, 18),
         reader_outputs: bool = True,
     ) -> None:

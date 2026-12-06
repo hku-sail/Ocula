@@ -141,7 +141,9 @@ def _kernel() -> Any:
     return _KERNEL
 
 
-def _flux(size_hw, density) -> tuple[np.ndarray, np.ndarray]:
+def _flux(
+    size_hw: tuple[int, int], density: geometry.RadialDensity
+) -> tuple[np.ndarray, np.ndarray]:
     """geometry._flux with the arithmetic around its SciPy DCTs compiled."""
     source, corners, _ = _kernel()
     height, width = size_hw
@@ -192,7 +194,7 @@ class GazeFlowRuntime:
         return dict(self._counts, verified_first=self._verified, failed=self._failed)
 
     @staticmethod
-    def _supported(x, y) -> bool:
+    def _supported(x: object, y: object) -> bool:
         return (
             isinstance(x, np.ndarray)
             and isinstance(y, np.ndarray)
@@ -206,7 +208,13 @@ class GazeFlowRuntime:
             and np.isfinite(y).all()
         )
 
-    def flow(self, x, y, size_hw, density):
+    def flow(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        size_hw: tuple[int, int],
+        density: geometry.RadialDensity,
+    ) -> tuple[np.ndarray, np.ndarray]:
         """`geometry._flow` through the compiled kernel; inputs it does not support run the
         original. The first compiled result must equal the original's exactly, or FlowParityError
         is raised, then and on every later call."""

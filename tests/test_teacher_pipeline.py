@@ -230,6 +230,11 @@ def test_pure_python_validator_and_projection():
         TeacherClientConfig(base_url="http://127.0.0.1:8000", model="m", response_format="xml")
 
 
+def test_the_client_config_never_shows_its_api_key():
+    config = TeacherClientConfig(base_url="http://127.0.0.1:8000", model="m", api_key="secret")
+    assert config.resolve_api_key() == "secret" and "secret" not in repr(config)
+
+
 def _start_mock_teacher_server(*, rate_limited_call=None):
     """Start a local HTTP server mimicking OpenAI-compatible `/v1/chat/completions`."""
     state: dict[str, Any] = {

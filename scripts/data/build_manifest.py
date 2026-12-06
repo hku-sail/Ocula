@@ -226,7 +226,8 @@ def motionbench(root: Path) -> list[dict]:
 
 
 def perception_valid(root: Path) -> list[dict]:
-    """Perception Test valid MC; media are `zip:ARCHIVE::MEMBER` (scripts/evaluate.py extracts them)."""
+    """Perception Test valid MC; media are `zip:ARCHIVE::MEMBER`
+    (scripts/evaluate.py extracts them)."""
     from ocula.data import source_cutoff
 
     mapping_bytes = (root / "valid/cut_frame_mapping_valid.json").read_bytes()

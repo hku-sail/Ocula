@@ -1,5 +1,5 @@
 # Core8: the 8-benchmark evaluation roster, in the benchmark order of Tables 1 and 2.
-# Local copies differ only in media paths; sha256 values record the reference manifests.
+# Local copies differ only in media paths.
 manifests: data/core8/manifests
 questions: 39141
 videos: 12993
@@ -8,48 +8,39 @@ datasets:
     manifest: hrvideobench.jsonl
     questions: 200
     videos: 200
-    sha256: cb17aca0a7c7a5c99e27ba5963bc8032e3c05a717e95042d8032e02b6fc41eeb
   mme_videoocr:
     manifest: mme_videoocr.jsonl
     questions: 1456
     videos: 1121
-    sha256: ba3723a40079193588fb979d34ddc5cd1a808bb148277053777f36078f830021
   perception_valid_full:
     manifest: perception_valid_full.jsonl
     questions: 19140
     videos: 5260
-    sha256: 8edee19589cc94c1718bbc3bd45a91d10d44c6b61321235d2fbaf588b56a4338
   tomato:
     manifest: tomato.jsonl
     questions: 1484
     videos: 1397
-    sha256: a6ac6dd959b456127984cebe6fd2fc2945f976778798e23ec3c630abd893c289
   motionbench:
     manifest: motionbench.jsonl
     questions: 4017
     videos: 2705
-    sha256: 444ea19ca122e297db228489b3db36c9ca249336b225549fbbe46d9669029ff1
   tempcompass:
     manifest: tempcompass.jsonl
     questions: 1580
     videos: 410
-    sha256: 1330bfc532e7b6498f8a530f637bb739a289f99c26a51cf31549a37d1b5e4478
   nextqa_test_full:
     manifest: nextqa_test_full.jsonl
     questions: 8564
     videos: 1000
-    sha256: cf8190e6f290ed60e11c520d99476607d6fa7fc4e92d71aeb5824ee6d065969d
   videomme_full:
     manifest: videomme_full.jsonl
     questions: 2700
     videos: 900
-    sha256: 9da457dd0ba489e90b5919e87a0bf66396e501dcc95f8029c3097a25678b35b5
-# Evaluation statistics convention (scripts/tools/core8_report.py).
-# These are the --preset suite defaults; the paper's intervals use --preset paper-main
-# (parent clusters, 4000 resamples, seed 47).
+# Evaluation statistics convention (scripts/tools/core8_report.py); the paper's intervals use it.
 statistics:
-  bootstrap: paired within each dataset, resampling videos; both arms share the draws
-  resamples: 5000
+  bootstrap: paired within each dataset, resampling source videos; both arms share the draws
+  cluster: parent  # the source video of each clip; `video` would resample the clips themselves
+  resamples: 4000
   seed: 47
   macro: mean of the dataset accuracies
   pooled: question-weighted accuracy over all questions

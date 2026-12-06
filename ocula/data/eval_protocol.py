@@ -195,8 +195,8 @@ def video_parent(video: dict) -> str:
 
 
 def validate_unit(video: dict) -> None:
-    """The frame rules of one evaluation unit: its cut contract. A read samples the whole video, so a
-    question `window` (HD-EPIC) is refused rather than ignored."""
+    """The frame rules of one evaluation unit: its cut contract. A read samples the whole video, so
+    a question `window` (HD-EPIC) is refused rather than ignored."""
     validate_cutoff_metadata(video)
     if "window" in video:
         raise ValueError(f"question windows are not supported: {video.get('video_id')!r}")

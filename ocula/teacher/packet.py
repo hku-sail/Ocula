@@ -147,8 +147,8 @@ def build_decision_packet(
 ) -> TeacherPacket:
     """Construct one strictly causal teacher packet for `clock[target_index]`.
 
-    Raises AssertionError / ValueError if any selected history frame has `pts > current_time_seconds`
-    or if a future frame is ever requested from the video decoder.
+    Raises AssertionError / ValueError if any selected history frame has
+    `pts > current_time_seconds` or if a future frame is ever requested from the video decoder.
     """
     if mode not in ("pair", "single"):
         raise ValueError(f"unknown teacher labeling mode: {mode!r}")

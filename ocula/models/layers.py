@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import torch
 from torch import Tensor, nn
@@ -30,7 +31,9 @@ class PredictorAttention(nn.MultiheadAttention):
         # sequence-first tensors and must not transpose them again.
         super().__init__(dim, heads, batch_first=False)
 
-    def forward(self, query: Tensor, key: Tensor, value: Tensor, **kwargs):
+    def forward(
+        self, query: Tensor, key: Tensor, value: Tensor, **kwargs: Any
+    ) -> tuple[Tensor, Tensor | None]:
         converted: dict[int, Tensor] = {}
         for tensor in (query, key, value):
             # Preserve identities: standard MHA uses key is value to combine their

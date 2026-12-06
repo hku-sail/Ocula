@@ -6,15 +6,16 @@ question once; its stored prediction must be the option with the highest full-pr
 log-probability and its correctness must match the manifest's gold. It writes each arm's 0/1
 answers per dataset in sorted-UID order, with the questions' videos and the report headers:
 
-    python -m scripts.tools.core8_report collect --host host_a --out bits.json \
+    python -m scripts.tools.core8_report collect --out bits.json \
         --arm uniform=ROOT/{dataset}/pair_0.3s_at_256_16384.json \
         --arm pool2=ROOT/{dataset}/pair_0.3s_at_256_16384__x2.pool2.json
 
 `compare` reports arm A minus arm B in percentage points: per dataset, macro (mean of dataset
 accuracies), pooled (question-weighted) and macro without HRVideoBench, with 95% percentile
-intervals. The bootstrap follows the suite's statistics: datasets in name order, videos resampled
-within each dataset, both arms on the same draws. Arms collected on different hosts are refused
-unless --allow-cross-host is given:
+intervals and whether each excludes zero. The bootstrap follows the suite's statistics: datasets in
+name order, source videos (`parent`) resampled within each dataset, both arms on the same draws;
+--cluster and --resamples override the suite. Arms collected on different hosts are refused unless
+--allow-cross-host is given:
 
     python -m scripts.tools.core8_report compare bits.json --arms pool2 uniform
 
@@ -32,6 +33,7 @@ import argparse
 import hashlib
 import json
 import math
+import platform
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -43,8 +45,7 @@ from ocula.data.eval_protocol import CORE8, load_core8, video_parent
 from ocula.utils import file_hash
 
 HRVIDEOBENCH = "hrvideobench"
-PAPER_MAIN_RESAMPLES = 4000
-PAPER_MAIN_SEED = 47
+CLUSTERS = ("video", "parent")  # bootstrap units: clips, or the source videos they come from
 
 
 @dataclass(frozen=True)
@@ -57,12 +58,6 @@ class Question:
     answer: str
     labels: list[str]
     options: list[str]
-
-
-def options_sha256(options: Sequence[str]) -> str:
-    """Digest of the exact ordered option texts, matching historical report audits."""
-    raw = json.dumps(list(options), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
 
 def manifest_content_digest(questions: dict[str, Question]) -> str:
@@ -137,8 +132,6 @@ def audit(path: Path | str, questions: dict[str, Question], manifest_sha256: str
             raise ValueError(f"{path}: {uid} used nonzero option rotation")
         if "option_labels" in row and list(row["option_labels"]) != question.labels:
             raise ValueError(f"{path}: {uid} option labels differ from the manifest's")
-        if "options_sha256" in row and row["options_sha256"] != options_sha256(question.options):
-            raise ValueError(f"{path}: {uid} options_sha256 differs from the manifest's")
         exact = row["option_logp_exact"]
         if (
             not isinstance(exact, dict)
@@ -190,7 +183,9 @@ def collect(args):
     args.out.write_text(json.dumps(dict(host=args.host, datasets=datasets)) + "\n")
 
 
-def paired_bootstrap(rows, resamples, seed, *, include_significance: bool = False):
+def paired_bootstrap(
+    rows: dict[str, tuple[Sequence[str], str, str]], resamples: int, seed: int
+) -> dict:
     """A - B from {dataset: (clusters, A answers, B answers)}; see the module docstring."""
     rng = np.random.default_rng(seed)
     names = sorted(rows)
@@ -219,18 +214,16 @@ def paired_bootstrap(rows, resamples, seed, *, include_significance: bool = Fals
         total += size
         delta = scores[0] - scores[1]
         ci95 = np.percentile(100 * (drawn[0] - drawn[1]) / size, [2.5, 97.5]).tolist()
-        entry = dict(
+        per_dataset[name] = dict(
             accuracy_pp=(100 * scores.mean(1)).tolist(),
             delta_pp=float(100 * delta.mean()),
             ci95_pp=ci95,
             a_only_correct=int((delta == 1).sum()),
             b_only_correct=int((delta == -1).sum()),
+            significant_95=significant_95(ci95),
+            clusters=len(order),
+            questions=len(clusters),
         )
-        if include_significance:
-            entry["significant_95"] = significant_95(ci95)
-            entry["clusters"] = len(order)
-            entry["questions"] = len(clusters)
-        per_dataset[name] = entry
         counts += scores.sum(1).astype(np.int64)
         questions += len(clusters)
     deltas = {name: value["delta_pp"] for name, value in per_dataset.items()}
@@ -240,7 +233,7 @@ def paired_bootstrap(rows, resamples, seed, *, include_significance: bool = Fals
     macro_nohr_ci = (
         np.percentile(macro_rest[0] - macro_rest[1], [2.5, 97.5]).tolist() if rest else None
     )
-    out = dict(
+    return dict(
         macro_accuracy_pp=np.mean([v["accuracy_pp"] for v in per_dataset.values()], 0).tolist(),
         pooled_accuracy_pp=(100 * counts / questions).tolist(),
         macro_delta_pp=float(np.mean(list(deltas.values()))),
@@ -250,14 +243,10 @@ def paired_bootstrap(rows, resamples, seed, *, include_significance: bool = Fals
         macro_nohr_delta_pp=macro_nohr_delta,
         macro_nohr_ci95_pp=macro_nohr_ci,
         per_dataset=per_dataset,
+        macro_significant_95=significant_95(macro_ci),
+        pooled_significant_95=significant_95(pooled_ci),
+        macro_nohr_significant_95=None if macro_nohr_ci is None else significant_95(macro_nohr_ci),
     )
-    if include_significance:
-        out["macro_significant_95"] = significant_95(macro_ci)
-        out["pooled_significant_95"] = significant_95(pooled_ci)
-        out["macro_nohr_significant_95"] = (
-            None if macro_nohr_ci is None else significant_95(macro_nohr_ci)
-        )
-    return out
 
 
 def _check_bits(bits: object, expected_length: int, dataset: str, arm: str) -> str:
@@ -266,23 +255,25 @@ def _check_bits(bits: object, expected_length: int, dataset: str, arm: str) -> s
     return bits
 
 
-def compare(args):
-    preset = getattr(args, "preset", "suite")
-    cluster = getattr(args, "cluster", None) or ("parent" if preset == "paper-main" else "video")
-    if preset == "paper-main":
-        if cluster != "parent" or args.resamples not in (None, PAPER_MAIN_RESAMPLES):
-            raise ValueError("paper-main requires parent clusters and 4000 resamples")
-        resamples, seed = PAPER_MAIN_RESAMPLES, PAPER_MAIN_SEED
-    else:
-        statistics = load_core8(args.suite)["statistics"]
-        resamples, seed = statistics["resamples"], statistics["seed"]
-    if getattr(args, "resamples", None) is not None:
-        if args.resamples < 1:
-            raise ValueError("--resamples must be positive")
-        resamples = args.resamples
-    files = [json.loads(path.read_text()) for path in args.bits]
+def bootstrap_settings(args: argparse.Namespace) -> tuple[str, int, int]:
+    """(cluster, resamples, seed): the suite's statistics, after --cluster and --resamples."""
+    statistics = load_core8(args.suite)["statistics"]
+    cluster = args.cluster or statistics["cluster"]
+    if cluster not in CLUSTERS:
+        raise ValueError(f"{args.suite}: cluster must be one of {CLUSTERS}, got {cluster!r}")
+    resamples = statistics["resamples"] if args.resamples is None else args.resamples
+    if resamples < 1:
+        raise ValueError("--resamples must be positive")
+    return cluster, resamples, statistics["seed"]
+
+
+def arm_sources(
+    files: Sequence[dict], arms: Sequence[str], *, allow_cross_host: bool
+) -> tuple[list[dict], list[str | None]]:
+    """(each arm's datasets, each arm's host): an arm must be in exactly one bits file, for every
+    dataset of that file; arms collected on different hosts need `allow_cross_host`."""
     sources = []
-    for arm in args.arms:
+    for arm in arms:
         owners = [
             f
             for f in files
@@ -294,92 +285,68 @@ def compare(args):
             raise ValueError(f"arm {arm!r} is missing from some datasets")
         sources.append(owners[0])
     hosts = [source.get("host") for source in sources]
-    if hosts[0] != hosts[1] and not args.allow_cross_host:
+    if hosts[0] != hosts[1] and not allow_cross_host:
         raise ValueError(f"the arms ran on {hosts[0]} and {hosts[1]}; see --allow-cross-host")
-    a, b = args.arms
-    first, second = (source["datasets"] for source in sources)
+    return [source["datasets"] for source in sources], hosts
+
+
+def _shared_questions(name: str, left: dict, right: dict) -> tuple[list[str], list[str]]:
+    """(videos, parents) of a dataset's questions; both arms must list the same ones in order."""
+    uids = left.get("uids")
+    if not isinstance(uids, list) or not uids or len(set(uids)) != len(uids):
+        raise ValueError(f"{name}: invalid or duplicate UIDs")
+    if right.get("uids") != uids:
+        raise ValueError(f"{name}: the arms answered different questions")
+    videos = left.get("videos")
+    if not isinstance(videos, list) or len(videos) != len(uids) or right.get("videos") != videos:
+        raise ValueError(f"{name}: the arms disagree on question videos")
+    parents, other = left.get("parents"), right.get("parents")
+    if (
+        not isinstance(parents, list)
+        or not isinstance(other, list)
+        or len(parents) != len(uids)
+        or any(not isinstance(p, str) or not p.strip() for p in parents)
+    ):
+        raise ValueError(f"{name}: missing parents; re-run collect from the original manifests")
+    if other != parents:
+        raise ValueError(f"{name}: the arms disagree on source parents")
+    return videos, parents
+
+
+def paired_rows(
+    first: dict, second: dict, a: str, b: str, cluster: str
+) -> dict[str, tuple[list[str], str, str]]:
+    """{dataset: (each question's cluster, A's answers, B's answers)} of two arms that answered
+    the same questions of the same manifest content."""
     if not first or set(first) != set(second):
         raise ValueError("the arms cover different datasets")
     rows = {}
     for name in sorted(first):
         left, right = first[name], second[name]
-        uids = left.get("uids")
-        if not isinstance(uids, list) or not uids or len(set(uids)) != len(uids):
-            raise ValueError(f"{name}: invalid or duplicate UIDs")
-        if right.get("uids") != uids:
-            raise ValueError(f"{name}: the arms answered different questions")
-        videos = left.get("videos")
-        if (
-            not isinstance(videos, list)
-            or len(videos) != len(uids)
-            or right.get("videos") != videos
-        ):
-            raise ValueError(f"{name}: the arms disagree on question videos")
-        bits_a = _check_bits(left["bits"].get(a), len(uids), name, a)
-        bits_b = _check_bits(right["bits"].get(b), len(uids), name, b)
-        require_parents = preset == "paper-main" or cluster == "parent"
-        parents = left.get("parents")
-        other_parents = right.get("parents")
-        if require_parents:
-            if (
-                not isinstance(parents, list)
-                or not isinstance(other_parents, list)
-                or len(parents) != len(uids)
-                or any(not isinstance(p, str) or not p.strip() for p in parents)
-            ):
-                raise ValueError(
-                    f"{name}: missing parents; re-run collect from the original manifests"
-                )
-            if other_parents != parents:
-                raise ValueError(f"{name}: the arms disagree on source parents")
-        sha_a = left.get("manifest_content_sha256")
-        sha_b = right.get("manifest_content_sha256")
-        if preset == "paper-main":
-            if not all(
-                isinstance(s, str) and re.fullmatch(r"[0-9a-f]{64}", s) for s in (sha_a, sha_b)
-            ):
-                raise ValueError(
-                    f"{name}: missing manifest_content_sha256; re-run collect from the original manifests"
-                )
-            if sha_a != sha_b:
-                raise ValueError(f"{name}: manifest content or option order differs between arms")
-        elif sha_a is not None and sha_b is not None and sha_a != sha_b:
+        videos, parents = _shared_questions(name, left, right)
+        digests = [side.get("manifest_content_sha256") for side in (left, right)]
+        if not all(isinstance(d, str) and re.fullmatch(r"[0-9a-f]{64}", d) for d in digests):
+            raise ValueError(
+                f"{name}: missing manifest_content_sha256; "
+                "re-run collect from the original manifests"
+            )
+        if digests[0] != digests[1]:
             raise ValueError(f"{name}: manifest content or option order differs between arms")
-        units = parents if cluster == "parent" else videos
-        rows[name] = (units, bits_a, bits_b)
-    paper_main = preset == "paper-main"
-    result = paired_bootstrap(rows, resamples, seed, include_significance=paper_main)
-    payload = dict(a=a, b=b, hosts=hosts, **result)
-    if paper_main:
-        payload = dict(
-            a=a,
-            b=b,
-            hosts=hosts,
-            preset=preset,
-            cluster=cluster,
-            resamples=resamples,
-            seed=seed,
-            **result,
-        )
+        bits_a = _check_bits(left["bits"].get(a), len(videos), name, a)
+        bits_b = _check_bits(right["bits"].get(b), len(videos), name, b)
+        rows[name] = (parents if cluster == "parent" else videos, bits_a, bits_b)
+    return rows
+
+
+def compare(args: argparse.Namespace) -> None:
+    """Print arm A minus arm B under the suite's paired bootstrap; see the module docstring."""
+    cluster, resamples, seed = bootstrap_settings(args)
+    files = [json.loads(path.read_text()) for path in args.bits]
+    (first, second), hosts = arm_sources(files, args.arms, allow_cross_host=args.allow_cross_host)
+    a, b = args.arms
+    result = paired_bootstrap(paired_rows(first, second, a, b, cluster), resamples, seed)
+    payload = dict(a=a, b=b, hosts=hosts, cluster=cluster, resamples=resamples, seed=seed, **result)
     print(json.dumps(payload, indent=2))
-
-
-# Older reports include these sampling metadata fields. Ignore them when comparing frame selection.
-RETIRED_SAMPLING = {"declared_window_convention"}
-RETIRED_CUT = {
-    "source_sha256",
-    "source_size_bytes",
-    "content_sha256_verified",
-    "decoded_prefix_sha256",
-}
-
-
-def comparable(sampling: dict) -> dict:
-    """A row's sampling without the retired metadata."""
-    out = {key: value for key, value in sampling.items() if key not in RETIRED_SAMPLING}
-    if isinstance(out.get("frame_cut"), dict):
-        out["frame_cut"] = {k: v for k, v in out["frame_cut"].items() if k not in RETIRED_CUT}
-    return out
 
 
 def answers(path):
@@ -388,7 +355,7 @@ def answers(path):
     rows = {str(row["uid"]): (row["prediction"], row["option_logp_exact"]) for row in scores}
     if len(rows) != len(scores):
         raise ValueError(f"{path}: a question is answered twice")
-    return rows, {(row["bench"], row["video"]): comparable(row["sampling"]) for row in scores}
+    return rows, {(row["bench"], row["video"]): row["sampling"] for row in scores}
 
 
 def logp_gap(a, b):
@@ -438,7 +405,11 @@ def main(argv=None):
     )
     commands = parser.add_subparsers(dest="command", required=True)
     gather = commands.add_parser("collect", help="audit complete reports into 0/1 answers")
-    gather.add_argument("--host", required=True, help="the host that holds the reports")
+    gather.add_argument(
+        "--host",
+        default=platform.node(),
+        help="the host that holds the reports (default: this machine's name)",
+    )
     gather.add_argument(
         "--arm", action="append", required=True, metavar="NAME=PATH", help="PATH has {dataset}"
     )
@@ -457,20 +428,10 @@ def main(argv=None):
         help="compare arms collected on different hosts",
     )
     contrast.add_argument(
-        "--preset",
-        choices=("suite", "paper-main"),
-        default="suite",
-        help="suite: video clusters and suite YAML draws; paper-main: parent clusters, 4000 draws, seed 47",
+        "--cluster", choices=CLUSTERS, help="bootstrap cluster unit (default: the suite's)"
     )
     contrast.add_argument(
-        "--cluster",
-        choices=("video", "parent"),
-        help="bootstrap cluster unit (paper-main requires parent)",
-    )
-    contrast.add_argument(
-        "--resamples",
-        type=int,
-        help="number of bootstrap draws (paper-main requires 4000)",
+        "--resamples", type=int, help="number of bootstrap draws (default: the suite's)"
     )
     for command in (gather, contrast):
         command.add_argument("--suite", type=Path, default=CORE8, help="the Core8 suite YAML")

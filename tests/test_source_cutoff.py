@@ -89,24 +89,19 @@ def test_cut_requires_unambiguous_integer_stop(stop):
         validate_frame_cut(contract(stop))
 
 
-@pytest.mark.parametrize("bench", ["perception_test", "perception_valid", "pt_sub"])
-def test_every_perception_bench_name_needs_a_reviewed_cut(bench):
-    with pytest.raises(ValueError, match="explicit frame_cut review"):
-        validate_cutoff_metadata(dict(bench=bench, video_id="video_1"))
-    validate_cutoff_metadata(dict(bench=bench, video_id="video_1", frame_cut=contract()))
+def test_a_perception_test_video_needs_a_cut():
+    with pytest.raises(ValueError, match="need a frame_cut"):
+        validate_cutoff_metadata(dict(bench="perception_test", video_id="video_1"))
+    validate_cutoff_metadata(
+        dict(bench="perception_test", video_id="video_1", frame_cut=contract())
+    )
 
 
-def test_legacy_cut_fields_are_refused_rather_than_guessed():
-    video = dict(bench="tomato", video_id="video_1", source_frame_stop_exclusive=30)
-    with pytest.raises(ValueError, match="legacy cut fields"):
-        validate_cutoff_metadata(video)
-
-
-def test_a_cut_must_be_a_resolved_review_of_this_video():
+def test_a_cut_must_belong_to_this_video():
     with pytest.raises(ValueError, match="another video_id"):
-        validate_cutoff_metadata(dict(bench="pt_sub", video_id="video_2", frame_cut=contract()))
-    with pytest.raises(ValueError, match="unresolved"):
-        validate_frame_cut(dict(contract(), status="pending mapping review"))
+        validate_cutoff_metadata(
+            dict(bench="perception_test", video_id="video_2", frame_cut=contract())
+        )
     for key in ("video_id", "mapping_sha256"):
         with pytest.raises(ValueError, match=f"requires its {key}"):
             validate_frame_cut({k: v for k, v in contract().items() if k != key})

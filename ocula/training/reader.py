@@ -12,7 +12,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 import torch
 import torch.nn.functional as F
@@ -65,6 +65,9 @@ from ocula.utils import (
     wandb_log,
     wandb_run,
 )
+
+if TYPE_CHECKING:
+    from transformers import Qwen3VLForConditionalGeneration
 
 WARP_FRAME = (1080, 1920)  # where the fovea is checked for folds before training (check_warp)
 
@@ -465,7 +468,7 @@ def evaluate_reader_dev(
 
 
 def step_summary(
-    episodes: list[dict], sources: Sequence[str], device, world: int
+    episodes: list[dict], sources: Sequence[str], device: torch.device, world: int
 ) -> dict[str, float]:
     """Per training source, over every rank: the mean question loss and accuracy of one update."""
     totals = torch.zeros(len(sources), 3, dtype=torch.float64, device=device)
@@ -491,7 +494,7 @@ def step_summary(
     return out
 
 
-def flat_metrics(value, prefix: str) -> dict[str, float]:
+def flat_metrics(value: object, prefix: str) -> dict[str, float]:
     """Numeric leaves of a nested metrics dict as `prefix/a/b` keys."""
     out: dict[str, float] = {}
     if isinstance(value, dict):
@@ -502,7 +505,9 @@ def flat_metrics(value, prefix: str) -> dict[str, float]:
     return out
 
 
-def save_best_vision_lora(model, out: Path, step: int, meta: dict) -> dict:
+def save_best_vision_lora(
+    model: Qwen3VLForConditionalGeneration, out: Path, step: int, meta: dict
+) -> dict:
     """A separately retained best adapter; regular-step pruning cannot remove it."""
     path = out / f"best_vision_lora_step{step:07d}.pt"
     save_vision_lora(model, path, meta)
@@ -642,7 +647,7 @@ def resume_reader(run: ReaderRun) -> None:
     restore_rng(state["rng"][run.rank], run.device)
 
 
-def adapter_meta(run: ReaderRun, **extra) -> dict:
+def adapter_meta(run: ReaderRun, **extra: Any) -> dict:
     """The metadata saved with the adapter at the run's current step."""
     config = run.config
     return dict(

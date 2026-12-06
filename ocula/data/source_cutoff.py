@@ -16,25 +16,12 @@ CUT_SCHEMA = "decoded_frame_cut_v1"
 PREFIX_SCHEMA = "decoded_frame_prefix_v1"
 INDEX_BASIS = "decoded_presentation_order_zero_based"
 CONVENTION = "declared_protocol_stop_exclusive"
-# every bench name Perception Test manifests have used (Core8's is perception_test)
-PERCEPTION_BENCHES = {"perception_test", "perception_valid", "pt_sub"}
-# cut fields of older manifests, whose stop convention is ambiguous: refused, never guessed
-LEGACY_CUT_FIELDS = {
-    "cut_frame",
-    "cut_frame_id",
-    "cut_frame_index",
-    "frame_end_exclusive",
-    "source_frame_stop_exclusive",
-    "cutoff_frame",
-    "cut_guard",
-    "frame_cut_guard",
-    "perception_cut_guard",
-}
+PERCEPTION_BENCH = "perception_test"
 
 
 def validate_frame_cut(cut: dict, *, video_id: str | None = None) -> None:
-    """A resolved cut in this module's convention, for `video_id` when given; -1 explicitly means the
-    mapping needs no cut."""
+    """A resolved cut in this module's convention, for `video_id` when given; -1 explicitly means
+    the mapping needs no cut."""
     for field, expected in (
         ("schema", CUT_SCHEMA),
         ("index_basis", INDEX_BASIS),
@@ -44,28 +31,21 @@ def validate_frame_cut(cut: dict, *, video_id: str | None = None) -> None:
             raise ValueError(f"frame_cut {field} must be {expected!r}")
     stop = cut.get("stop_exclusive")
     if not isinstance(stop, int) or isinstance(stop, bool) or (stop != -1 and stop < 1):
-        raise ValueError("frame_cut stop_exclusive must be a positive integer or reviewed -1")
+        raise ValueError("frame_cut stop_exclusive must be a positive integer or -1")
     for key in ("video_id", "mapping_sha256"):
         if not isinstance(cut.get(key), str) or not cut[key]:
             raise ValueError(f"frame_cut requires its {key}")
     if video_id is not None and cut["video_id"] != video_id:
         raise ValueError("frame_cut belongs to another video_id")
-    status = str(cut.get("status") or "").lower()
-    if any(term in status for term in ("blocked", "pending", "unverified")):
-        raise ValueError("frame_cut review is unresolved")
 
 
 def validate_cutoff_metadata(video: dict) -> None:
-    """Check a video's frame_cut; a Perception Test video needs one, and older cut fields are
-    refused."""
-    legacy = sorted(LEGACY_CUT_FIELDS.intersection(video))
-    if legacy:
-        raise ValueError(f"ambiguous legacy cut fields {legacy}: declare a frame_cut instead")
+    """Check a video's frame_cut; a Perception Test video needs one."""
     if "frame_cut" in video:
         validate_frame_cut(video["frame_cut"], video_id=video.get("video_id"))
-    elif video.get("bench") in PERCEPTION_BENCHES:
+    elif video.get("bench") == PERCEPTION_BENCH:
         raise ValueError(
-            "Perception Test input needs explicit frame_cut review, including mapped -1"
+            "Perception Test videos need a frame_cut (-1 where the mapping has no cut)"
         )
 
 

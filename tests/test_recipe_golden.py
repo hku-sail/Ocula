@@ -406,7 +406,6 @@ def test_pair_reads_predictions_option_logprobs_and_predictor_reads(
     monkeypatch.setattr(AcquisitionLoop, "rollout", recorded)
     monkeypatch.setattr(evaluate, "init_distributed", lambda *_, **__: (0, 1, torch.device("cpu")))
     monkeypatch.setattr(evaluate, "load_qwen3", lambda *_: (model, processor))
-    monkeypatch.setattr(evaluate, "weights_identity", lambda *_: "tiny")
     out = tmp_path / "eval"
     flags = f"--weights unused --initial-read centre_warp --episode-frames {EPISODE}".split()
     paths = ["--manifest", str(manifest), "--out", str(out), "--label-set", f"replay={labels}"]

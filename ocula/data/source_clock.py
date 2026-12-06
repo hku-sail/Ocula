@@ -117,6 +117,10 @@ class _SeekPassedTargetError(RuntimeError):
     """A keyframe seek started after the selected presentation timestamp."""
 
 
+class MissingFrameError(RuntimeError):
+    """A selected frame was never output by the decoder (for example an edit-list tail)."""
+
+
 def _decode_exact(
     container: InputContainer, frames: list[dict], *, threads: int, seek: bool
 ) -> dict[int, Image]:
@@ -163,7 +167,7 @@ def _decode_exact(
             break
     if position != len(frames):
         missing = frames[position]
-        raise RuntimeError(
+        raise MissingFrameError(
             f"decoded {position} of {len(frames)} selected frames; "
             f"missing frame_index {missing['frame_index']} at PTS {missing['pts']}"
         )
@@ -198,7 +202,8 @@ def decode_selected(mp4: Path | dict, frames: list[dict], *, threads: int = 0) -
                         )
                     break
     except RuntimeError as exc:
-        raise RuntimeError(f"{mp4}: {exc}") from exc
+        kind = MissingFrameError if isinstance(exc, MissingFrameError) else RuntimeError
+        raise kind(f"{mp4}: {exc}") from exc
     return out
 
 
@@ -222,7 +227,8 @@ def decode_sequence(
             with open_video(media) as original:
                 return _decode_exact(original, selected, threads=threads, seek=False)
     except RuntimeError as exc:
-        raise RuntimeError(f"{media}: {exc}") from exc
+        kind = MissingFrameError if isinstance(exc, MissingFrameError) else RuntimeError
+        raise kind(f"{media}: {exc}") from exc
 
 
 def decode_grouped(media: str, frames: list[dict]) -> dict:
@@ -256,7 +262,8 @@ def decode_grouped(media: str, frames: list[dict]) -> dict:
                         out.update(_decode_exact(original, rest, threads=0, seek=False))
                     break
     except RuntimeError as exc:
-        raise RuntimeError(f"{media}: {exc}") from exc
+        kind = MissingFrameError if isinstance(exc, MissingFrameError) else RuntimeError
+        raise kind(f"{media}: {exc}") from exc
     return out
 
 

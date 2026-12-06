@@ -47,7 +47,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--media-root",
         type=Path,
         default=None,
-        help="base directory for relative media paths (falls back to OCULA_MEDIA_ROOT or data/media)",
+        help="base directory for relative media paths "
+        "(falls back to OCULA_MEDIA_ROOT or data/media)",
     )
     parser.add_argument("--out", type=Path, required=True, help="output directory")
     parser.add_argument(
@@ -150,7 +151,8 @@ def main(argv: list[str] | None = None) -> dict:
     manifest = load_acquisition_manifest(args.manifest)
     if args.split not in manifest["splits"]:
         raise ValueError(
-            f"split {args.split!r} not found in {args.manifest}; available: {sorted(manifest['splits'])}"
+            f"split {args.split!r} not found in {args.manifest}; "
+            f"available: {sorted(manifest['splits'])}"
         )
     entries = list(manifest["splits"][args.split])
     if args.limit:

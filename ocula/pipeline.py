@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache, partial
 from pathlib import Path
 from threading import RLock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -25,7 +25,7 @@ from ocula.data.eval_protocol import (
     sample_frames,
 )
 from ocula.data.mcq import mcq_inference_query, score_option_logits
-from ocula.data.source_clock import decode_grouped, inspect_video
+from ocula.data.source_clock import MissingFrameError, decode_grouped, inspect_video
 from ocula.models import geometry
 from ocula.models.geometry import SensorConfig, planned_raster, raster_plan, sensor_layout
 from ocula.models.lora import load_vision_lora
@@ -214,7 +214,7 @@ def resolve_pipeline_runtime(runtime: str, device: torch.device | str) -> str:
     return runtime
 
 
-def _snapshot_download(**kwargs) -> str:
+def _snapshot_download(**kwargs: Any) -> str:
     from huggingface_hub import snapshot_download
 
     return snapshot_download(**kwargs)
@@ -363,9 +363,7 @@ def _load_clip(video: str | Path, frames_spec: str) -> Clip:
     indices = sample_frames(pts, legal, frames_spec)
     try:
         images = decode_grouped(media, [dict(frame_index=i, pts=pts[i]) for i in indices])
-    except RuntimeError as error:
-        if "missing frame_index" not in str(error):
-            raise
+    except MissingFrameError:
         indices = sample_frames(pts, decoded_frames(media, pts, legal, None), frames_spec)
         images = decode_grouped(media, [dict(frame_index=i, pts=pts[i]) for i in indices])
     tensors = [
@@ -409,7 +407,6 @@ class OculaPipeline:
             getattr(model, "_ocula_vision_lora_id", None),
         )
         self.device = self.reader.device
-        self.requested_runtime = runtime
         self.runtime = resolve_pipeline_runtime(runtime, self.device)
         self.frames = frames
         self.episode_frames = episode_frames
@@ -425,7 +422,8 @@ class OculaPipeline:
             raise ValueError(f"frames must specify a clock as DTs@CAP, got {frames_spec!r}")
         if nominal_dt is not None and not math.isclose(2 * clock, nominal_dt):
             raise ValueError(
-                f"frames={frames_spec!r} observation clock must match predictor nominal_dt={nominal_dt}s"
+                f"frames={frames_spec!r} observation clock must match predictor "
+                f"nominal_dt={nominal_dt}s"
             )
 
     @classmethod
@@ -491,12 +489,9 @@ class OculaPipeline:
         contract = _paired_contract(lora_path, predictor_path)
         base, revision = _base_source(release, directory, contract, base_model, base_revision)
         model, processor = load_qwen3(_fetch_base(base, revision, contract, cache_dir), device)
-        # The checkpoints carry their base's identity, so the base weights are never re-hashed.
-        load_vision_lora(model, lora_path, expected_base_identity=None)
+        load_vision_lora(model, lora_path)
         tower = FoveatedTower(model.model.visual).to(device).eval().requires_grad_(False)
-        loop, _ = loop_from_checkpoint(
-            predictor_path, model, tower, weights_id=contract["encoder"]["weights"], device=device
-        )
+        loop, _ = loop_from_checkpoint(predictor_path, model, tower, device=device)
         return cls(
             model, processor, loop, runtime=runtime, frames=frames, episode_frames=episode_frames
         )

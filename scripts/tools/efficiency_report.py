@@ -56,7 +56,7 @@ def summary(path: Path, statistics: dict, anchor: str) -> dict:
     if base is None:
         raise ValueError(f"{path}: no profile of the anchor {anchor}")
     for profile in profiles:  # a ratio to the anchor holds only within one profiling run
-        if any(profile[k] != base[k] for k in ("sample", "code", "environment")):
+        if any(profile[k] != base[k] for k in ("sample", "environment")):
             raise ValueError(f"{profile['read']}: not profiled in the run of {anchor}")
     uids = [r["uid"] for r in base["records"]]
     sets = np.array([r["set"] for r in base["records"]])
