@@ -33,7 +33,7 @@ Human vision builds a rich understanding of the world by gathering detail as we 
 
 At matched input-patch and visual-token budgets, Ocula outperforms sparse uniform encoding on **six of eight video QA benchmarks**. On Perception Test, it reaches **68.53%** accuracy compared with `69.05%` for dense uniform encoding, using about `75%` fewer input patches and visual tokens.
 
-We further apply Ocula to closed-loop robotic manipulation. Our vision-language-action policy, **Ocula-VLA**, achieves **93.78%** success across [50 simulated tasks on RoboTwin](#closed-loop-manipulation-on-robotwin), compared with `87.42%` for our StarVLA baseline.
+For closed-loop manipulation, our vision-language-action policy **Ocula-VLA** achieves **93.78%** success across [50 simulated RoboTwin tasks](#closed-loop-manipulation-on-robotwin), compared with `87.42%` for our StarVLA baseline.
 
 ## Method
 
@@ -123,7 +123,7 @@ python -m scripts.demo --model 8B --video assets/demo.mp4 \
 
 ### Robot Manipulation
 
-This example requires a local [policy export](docs/robotics.md#policy-co-training-1125k-steps). The trained policies are unreleased. Call `reset()` once per episode. With the default recipe, each of the [three camera inputs](assets/robotwin-phone.jpg) is a `720 × 960 × 3` RGB array (`uint8`) from the simulator.
+Load a local [policy export](docs/robotics.md#policy-co-training-1125k-steps) and call `reset()` once per episode. By default, each of the three cameras supplies a `720 × 960 × 3` RGB array (`uint8`).
 
 ```python
 import numpy as np
@@ -136,7 +136,7 @@ images = np.stack([cam_high, cam_left_wrist, cam_right_wrist])  # Overhead, left
 action = policy.step(images, executed_actions=0)
 ```
 
-Each `step()` returns one 14-dimensional command for both arms. After executing it, pass the latest images and the cumulative number of actions executed in this episode (`1`, `2`, …). The policy handles gaze updates and replanning internally.
+Each `step()` returns one 14-dimensional command for both arms. On each call, pass the latest images and the number of actions executed so far in the episode.
 
 ## Model Zoo & Training Data
 
@@ -151,12 +151,12 @@ Each checkpoint repository provides `vision_lora.pt` (Stage-1 rank-32 LoRA on ev
 
 **Robot manipulation**
 
-| Policy | Base Backbone | Action Scaling | [RoboTwin Success](#closed-loop-manipulation-on-robotwin) | Weights |
-| --- | --- | --- | ---: | --- |
-| Ocula-VLA | `Qwen/Qwen3-VL-4B-Instruct` | [Min–max](configs/robotics/policy_cotrain_min_max.yaml) | 92.16% | Unreleased |
-| **Ocula-VLA** | `Qwen/Qwen3-VL-4B-Instruct` | [Percentile (default)](configs/robotics/policy_cotrain_q99.yaml) | **93.78%** | Unreleased |
+| Policy | Base Backbone | Action Scaling | Weights |
+| --- | --- | --- | --- |
+| Ocula-VLA | `Qwen/Qwen3-VL-4B-Instruct` | [Min–max](configs/robotics/policy_cotrain_min_max.yaml) | Unreleased |
+| **Ocula-VLA** | `Qwen/Qwen3-VL-4B-Instruct` | [Percentile (default)](configs/robotics/policy_cotrain_q99.yaml) | Unreleased |
 
-We train the two variants separately. Use the action statistics saved with each policy. [Gaze adaptation and policy training](docs/robotics.md) require robot demonstrations and gaze labels. `Ocula-Train` covers video QA only.
+Use the action statistics saved with each policy. [Robotics training](docs/robotics.md) requires robot demonstrations and gaze labels. `Ocula-Train` covers video QA only.
 
 ## Results & Efficiency
 
@@ -230,17 +230,9 @@ Ocula uses **75.5% fewer visual FLOPs** per frame pair than dense encoding and t
 
 ### Closed-Loop Manipulation on RoboTwin
 
-**Experimental setup.** We evaluate Ocula on 50 simulated bimanual tasks in [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html). Ocula-VLA uses Qwen3-VL-4B-Instruct with an [OFT](https://roboticsproceedings.org/rss21/p017.html)-style action head. By default, we scale each joint command using its 1st and 99th percentiles. In a separate run, we train Ocula-VLA with the same min–max scaling as our uniform-grid [StarVLA](https://arxiv.org/abs/2604.05014) baseline.
+We evaluate Ocula-VLA on 50 simulated bimanual tasks in [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html). The policy uses Qwen3-VL-4B-Instruct with an [OFT](https://roboticsproceedings.org/rss21/p017.html)-style action head. It updates gaze independently in each of three views every `9` actions and replans every `36` actions. All policies pass `192` visual tokens per plan to the language model. Ocula-VLA also encodes images between plans.
 
-**Gaze during execution.** The overhead and two wrist cameras share the visual encoder and gaze predictor. Each view maintains its own history of sparse observations. Only the action branch reads the task instruction.
-
-<p align="center">
-  <img alt="Overhead views at five gaze updates. Gaze shifts from the stand to the phone and back in the top row, and stays near the stack as the gripper moves in the bottom row." src="assets/robotwin-gaze.jpg" width="96%">
-</p>
-
-**Figure 9. Gaze between action plans.** In the top row, gaze returns to the stand after a shift to the phone. In the bottom row, gaze stays near the stack as the gripper moves. We reconstructed the fixations and sampling grids from markers in the recorded replays.
-
-Both variants predict `50` actions and execute the first `36`. Gaze updates every `9` actions. The fixation predicted at `t+27` guides sampling at `t+36`, when the policy plans again. All three policies pass `64` visual tokens per view to the language model, or `192` per plan. Ocula-VLA also encodes three views at each intervening update, for `12` images per planning interval. Matching the token budget does not establish equal compute or control latency.
+By default, we scale each joint command using its 1st and 99th percentiles. We also train a variant with the same min–max scaling as [StarVLA](https://arxiv.org/abs/2604.05014).
 
 **Table 4. RoboTwin success rates (%).** Each policy attempts `100` clean and `100` randomized trials per task (`10,000` trials in total). *Other 48* excludes the bell and alarm clock. Small numbers show each score minus the default Ocula-VLA score in percentage points.
 
@@ -278,18 +270,9 @@ Both variants predict `50` actions and execute the first `36`. Gaze updates ever
   </tbody>
 </table>
 
-**Results.** Ocula-VLA reaches **93.78%** success with percentile scaling and **92.16%** with min–max scaling. These scores exceed StarVLA (`87.42%`) by **6.36** and **4.74** percentage points, respectively.
+Ocula-VLA outperforms StarVLA by **6.36** percentage points with percentile scaling and **4.74** points with min–max scaling. Excluding the bell and alarm clock tasks reduces these gains to **2.50** and **0.81** points, respectively.
 
-The default policy outperforms StarVLA on 34 tasks, ties on eight, and trails on eight. On the bell and alarm clock tasks, each Ocula-VLA variant succeeds in all `400` trials, compared with `4` for StarVLA. On the other 48 tasks, the lead over StarVLA narrows to **2.50 points** with percentile scaling and **0.81 points** with min–max scaling. These comparisons evaluate complete policies and cannot isolate the contribution of gaze placement.
-
-These experiments extend the [video QA preprint](https://arxiv.org/abs/2612.02359v1). The table reports the original runs. The full evaluation has yet to be reproduced with this release.
-
-<details>
-<summary><b>Evaluation protocol and reproduction</b></summary>
-
-We evaluated one `112,500`-step checkpoint per policy with matched starting seeds. We reused the baseline instruction when logged and sampled a task instruction otherwise, so wording could differ. For new comparisons, use the same [episode manifest](scripts/tools/robotwin_manifest.py) for both policies as described in the [RoboTwin evaluation guide](docs/robotics.md#robotwin-classic-integration--paired-evaluation).
-
-</details>
+We compared complete policies with matched starting seeds. Instructions could differ, and the comparison does not isolate the effect of gaze placement. These runs extend the [video QA preprint](https://arxiv.org/abs/2612.02359v1) and have yet to be reproduced with this release. See the [RoboTwin evaluation guide](docs/robotics.md#robotwin-classic-integration--paired-evaluation).
 
 ## Documentation
 
