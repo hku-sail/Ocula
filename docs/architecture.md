@@ -1,5 +1,7 @@
 # Architecture
 
+For three-view acquisition and the action head, see [Robotics](robotics.md).
+
 Ocula implements active sparse perception around Qwen3-VL (`8B` and `4B`): a boundary-preserving foveated warp resamples each frame pair around the current gaze point before encoding, a single visual-tower pass produces both gaze-prediction features and language-model visual tokens, and a lightweight recurrent network predicts the next gaze point independently of downstream questions.
 
 ---

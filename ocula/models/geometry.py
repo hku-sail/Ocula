@@ -440,6 +440,20 @@ def _patchify(raster: Tensor, grid: tuple[int, int]) -> Tensor:
     return patches.permute(1, 4, 2, 5, 0, 3, 6).reshape(-1, 3, PATCH, PATCH)
 
 
+def resize_frames(frames: Tensor, size_hw: tuple[int, int]) -> Tensor:
+    """Direct bicubic stretch of uint8 NCHW images, preserving normalized coordinates."""
+    if frames.ndim != 4 or frames.shape[1] != 3 or frames.dtype != torch.uint8:
+        raise ValueError("expected uint8 NCHW RGB images")
+    if frames.shape[-2:] == size_hw:
+        return frames
+    return (
+        F.interpolate(frames.float(), size=size_hw, mode="bicubic", align_corners=False)
+        .round_()
+        .clamp_(0, 255)
+        .to(torch.uint8)
+    )
+
+
 def normalize(pixels: Tensor) -> Tensor:
     """0..255 values to Qwen3-VL's input range, exactly as its processor computes it
     (mean 0.5 and std 0.5 fused with the 1/255 rescale)."""

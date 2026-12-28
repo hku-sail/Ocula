@@ -32,6 +32,7 @@ from ocula.models.geometry import SensorConfig
 from ocula.models.lora import adapter_reads, load_vision_lora
 from ocula.models.predictor import HEAD_MODULES, GazePredictor, GazePredictorConfig
 from ocula.models.qwen3 import (
+    NATIVE_PAIR,
     FoveatedEncoder,
     load_qwen3,
     weights_identity,
@@ -365,6 +366,7 @@ def loop_from_checkpoint(
     tower: FoveatedTower,
     *,
     device: torch.device | str,
+    allow_repeated_single: bool = False,
 ) -> tuple[AcquisitionLoop, dict]:
     """(loop, payload): the AcquisitionLoop a checkpoint's contract describes, reading through
     `model` (with its merged adapter, if any) and `tower`, loaded and verified once. The base's
@@ -372,6 +374,11 @@ def loop_from_checkpoint(
     payload = read_checkpoint(path)
     contract = payload["contract"]
     encoder = contract["encoder"]
+    if not allow_repeated_single and (
+        encoder.get("observation_unit") != NATIVE_PAIR
+        or encoder.get("pair_input", "native") != "native"
+    ):
+        raise ValueError("video inference requires native frame pairs")
     decoder = contract.get("training_decoder", {})
     loop = AcquisitionLoop(
         GazePredictor(GazePredictorConfig(**contract["predictor"])).to(device),
@@ -381,6 +388,8 @@ def loop_from_checkpoint(
             SensorConfig(**encoder["sensor"]),
             weights_id=encoder["weights"],
             tap_blocks=tuple(encoder["tap_blocks"]),
+            observation_unit=encoder.get("observation_unit", NATIVE_PAIR),
+            pair_input=encoder.get("pair_input", "native"),
         ),
         prior=tuple(contract["prior"]),
         nominal_dt=contract["nominal_dt"],

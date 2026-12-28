@@ -7,9 +7,9 @@ import io
 import json
 import os
 import random
+import secrets
 import signal
 import socket
-import tempfile
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -55,11 +55,13 @@ def _sync_directory(path: Path | str) -> None:
         os.close(descriptor)
 
 
-def atomic_write(path: Path | str, data: bytes) -> None:
+def atomic_write(path: Path | str, data: bytes, *, mode: int = 0o600) -> None:
     """Replace `path` with `data` all at once: readers never see a partial file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    # Apply the caller's requested upper bound through the process umask at creation.
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(12)}")
+    descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
@@ -72,10 +74,10 @@ def atomic_write(path: Path | str, data: bytes) -> None:
             os.unlink(temporary)
 
 
-def atomic_json(payload: Any, path: Path | str) -> None:
+def atomic_json(payload: Any, path: Path | str, *, mode: int = 0o600) -> None:
     """Write `payload` as indented, key-sorted JSON through atomic_write."""
     text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    atomic_write(path, text.encode("utf-8"))
+    atomic_write(path, text.encode("utf-8"), mode=mode)
 
 
 def atomic_save(payload: Any, path: Path | str) -> None:
@@ -142,9 +144,7 @@ def init_distributed(*, allow_cpu: bool = False) -> tuple[int, int, torch.device
 def distributed_run(
     out: Path | str, *, resume: bool = False
 ) -> Iterator[tuple[int, int, torch.device]]:
-    """(rank, world size, device) of a run writing to `out`: rank 0 prepares the directory
-    (prepare_run_dir) before any rank goes on. On normal exit every rank waits for the others and
-    the process group closes; an error leaves without waiting."""
+    """Rank zero prepares the run directory. Only clean exits wait for all peers."""
     rank, world, device = init_distributed()
     if rank == 0:
         prepare_run_dir(out, resume=resume)
@@ -161,8 +161,16 @@ class StopRequest:
 
     def __init__(self) -> None:
         self.requested = False
-        signal.signal(signal.SIGTERM, self._request)
-        signal.signal(signal.SIGUSR1, self._request)
+        self.previous = {
+            sig: signal.signal(sig, self._request) for sig in (signal.SIGTERM, signal.SIGUSR1)
+        }
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        for sig, handler in self.previous.items():
+            signal.signal(sig, handler)
 
     def _request(self, signum: int, frame: FrameType | None) -> None:
         self.requested = True

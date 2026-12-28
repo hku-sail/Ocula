@@ -1,0 +1,19 @@
+sensor_pixels: 65536
+alpha: 0.43
+input_resize_hw: [960, 960]
+source_hw: [720, 960]
+wrist_loss_weight: 1.5
+vision_blocks: [9, 10, 11, 12, 13, 14]
+tap_blocks: [14, 8]
+steps: 3000
+global_batch: 16
+num_workers: 4
+clean_ratio: 0.5
+predictor_lr: 3.0e-5
+vision_lr: 3.0e-6
+calibration_lr: 1.0e-5
+weight_decay: 0.01
+grad_clip: 1.0
+eval_every: 300
+save_every: 150
+seed: 47

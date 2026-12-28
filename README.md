@@ -188,6 +188,39 @@ Measured on one NVIDIA RTX 4090 (`bfloat16`, batch size 1, excluding video decod
 
 Ocula uses **75.5% fewer visual FLOPs** per frame pair than dense encoding and token pruning (`55.5` vs. `226.7 GFLOPs`), adds `0.9 ms` for recurrent gaze prediction, and answers each question `2.5×` faster than Dense Uniform (`141` vs. `355 ms`). Evaluation and profiling commands are in [docs/reproduction.md](docs/reproduction.md).
 
+## Ocula v1.1.0 — Robotics / Ocula-VLA
+
+**v1.1.0 does not include robotics weights.** The weights above cover v1.0 video
+perception. Install from the source checkout and supply a local policy export.
+The paper's robotics results have yet to be independently reproduced with this release.
+
+```bash
+python -m pip install -e ".[vla]"
+# In the separate RoboTwin environment, without Torch
+python -m pip install -r "integrations/robotwin/requirements-sim.txt"
+```
+
+```python
+import numpy as np
+from ocula_vla import OculaVLAPolicy
+
+policy = OculaVLAPolicy.from_pretrained("runs/q99/policy", device="cuda:0", local_files_only=True)
+policy.reset("Lift the pot.")
+images = np.zeros((3, 720, 960, 3), dtype=np.uint8)  # Replace with three RGB views.
+command = policy.step(images, executed_actions=0)
+```
+
+Run the following modules with `python -m` from the checkout.
+
+| Task | Module |
+| --- | --- |
+| Gaze adaptation | `scripts.train_gaze_adaptation` |
+| Policy co-training | `scripts.train_vla` |
+| Policy server and RoboTwin evaluation | `scripts.serve_vla`, `scripts.eval_robotwin` |
+| Episode manifests and paired reports | `scripts.tools.robotwin_manifest`, `scripts.tools.robotwin_report` |
+
+See the [robotics guide](docs/robotics.md) for inputs, training and evaluation.
+
 ## Documentation
 
 Further guides: [Benchmark Reproduction](docs/reproduction.md) · [Two-Stage Training](docs/training.md) · [Architecture & Runtime](docs/architecture.md) · [Offline Gaze Teacher Protocol](configs/teacher/README.md) · [Development & Tests](docs/architecture.md#6-development--tests).

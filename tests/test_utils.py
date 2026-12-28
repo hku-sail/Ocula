@@ -1,6 +1,9 @@
 """ocula.utils: device placement and backend contracts without allocating a GPU, the resume
 guard and fail-open W&B logging."""
 
+import os
+import signal
+
 import pytest
 import torch
 
@@ -86,6 +89,24 @@ def test_slurm_per_task_gpu_mask_uses_device_zero(monkeypatch, distributed_env):
     assert utils.init_distributed() == (3, 4, torch.device("cuda", 0))
 
 
+@pytest.mark.parametrize("sig", [signal.SIGUSR1, signal.SIGTERM])
+def test_slurm_stop_at_update_boundary(monkeypatch, distributed_env, sig):
+    monkeypatch.setenv("SLURM_PROCID", "1")
+    monkeypatch.setenv("SLURM_LOCALID", "1")
+    monkeypatch.setenv("SLURM_NTASKS", "2")
+    monkeypatch.setenv("MASTER_ADDR", "localhost")
+    monkeypatch.setenv("MASTER_PORT", "29500")
+    assert utils.init_distributed() == (1, 2, torch.device("cuda", 1))
+    options = distributed_env[1][0][1]
+    assert (options["rank"], options["world_size"]) == (1, 2)
+    previous = signal.getsignal(sig)
+    with utils.StopRequest() as stop:
+        assert not stop.requested
+        signal.raise_signal(sig)
+        assert stop.requested
+    assert signal.getsignal(sig) == previous
+
+
 def test_a_failing_wandb_log_disables_logging_instead_of_stopping_the_run(capsys):
     class Run:
         def log(self, metrics, step):
@@ -106,3 +127,16 @@ def test_a_resume_must_keep_the_recorded_configuration(tmp_path):
     for changed in (dict(config=dict(lr=1.0), world=2), dict(config=dict(lr=0.5), world=1)):
         with pytest.raises(ValueError, match="resume changed"):
             utils.record_run_config(tmp_path, changed, resume=True, rank=1)
+
+
+@pytest.mark.parametrize("mask", [0o002, 0o022, 0o077])
+def test_atomic_json_respects_umask(tmp_path, mask):
+    path = tmp_path / "metadata.json"
+    previous = os.umask(mask)
+    try:
+        utils.atomic_json({}, path, mode=0o644)
+        assert path.stat().st_mode & 0o777 == 0o644 & ~mask
+        utils.atomic_json({}, path)
+        assert path.stat().st_mode & 0o777 == 0o600
+    finally:
+        os.umask(previous)

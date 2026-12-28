@@ -24,7 +24,7 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 from ocula.models.geometry import AnyLayout, SensorConfig, render, sensor_layout
-from ocula.models.tower import FoveatedTower
+from ocula.models.tower import FoveatedTower, TowerGeometry
 from ocula.utils import file_hash
 
 if TYPE_CHECKING:
@@ -43,6 +43,7 @@ VISION_BLOCK = "<|vision_start|><|video_pad|><|vision_end|>"
 # An observation is a native pair of consecutive frames read at one shared gaze and
 # layout (tower.py).
 NATIVE_PAIR = "native_pair_shared_gaze_mean_difference_v1"
+REPEATED_SINGLE = "repeated_single_frame_v1"
 
 
 def load_qwen3(
@@ -124,6 +125,21 @@ class Observation:
         )
 
 
+@dataclass
+class PreparedRead:
+    """Sampled pixels and geometry, without learned features or an autograd graph.
+
+    Reusable only for the identical images/layout during the current forward.
+    Learned stem, positional embeddings and vision blocks run afresh on every read.
+    """
+
+    patches: Tensor
+    second: Tensor
+    geometry: TowerGeometry
+    layouts: tuple[AnyLayout, ...]
+    fixations: tuple[Tensor, ...]
+
+
 class FoveatedEncoder:
     """Read native pairs through the sensor and the vision tower: each observation is a
     (2, 3, H, W) pair of consecutive frames read at one layout. With `reader_outputs` False a read
@@ -138,10 +154,18 @@ class FoveatedEncoder:
         weights_id: str | None = None,
         tap_blocks: tuple[int, ...] = (24, 18),
         reader_outputs: bool = True,
+        observation_unit: str = NATIVE_PAIR,
+        pair_input: str = "native",
     ) -> None:
         self.model, self.tower, self.sensor, self.weights_id = model, tower, sensor, weights_id
         self.tap_blocks = tuple(tap_blocks)
         self.reader_outputs = reader_outputs
+        if observation_unit not in (NATIVE_PAIR, REPEATED_SINGLE):
+            raise ValueError(f"unsupported observation_unit: {observation_unit}")
+        if pair_input not in ("native", "copy_first"):
+            raise ValueError(f"unsupported pair_input: {pair_input}")
+        self.observation_unit = observation_unit
+        self.pair_input = pair_input
 
     @property
     def device(self) -> torch.device:
@@ -162,7 +186,9 @@ class FoveatedEncoder:
         adapter_id = getattr(self.model, "_ocula_vision_lora_id", None)
         if adapter_id is not None:
             record["vision_lora_id"] = adapter_id
-        record["observation_unit"] = NATIVE_PAIR
+        record["observation_unit"] = self.observation_unit
+        if self.pair_input != "native":
+            record["pair_input"] = self.pair_input
         return record
 
     def layout(
@@ -181,13 +207,51 @@ class FoveatedEncoder:
     ) -> list[Observation]:
         """Read several observations in one tower pass, one attention segment each. Gradients
         follow the caller's grad mode; the outputs stay on the encoder's device."""
-        device = self.device
+        prepared = self.prepare_frames(frames, layouts, fixations)
+        return self.encode_prepared(prepared, taps=taps)
+
+    def prepare_frames(
+        self, frames: Sequence[Tensor], layouts: Sequence[AnyLayout], fixations: Sequence[Tensor]
+    ) -> PreparedRead:
+        """Share sampled pixels across reads without retaining learned features."""
+        if not frames or len(frames) != len(fixations):
+            raise ValueError("expected one fixation per frame")
+        repeated = self.observation_unit == REPEATED_SINGLE or self.pair_input == "copy_first"
         pairs = list(zip(frames, layouts, strict=True))
-        patches = torch.cat([render(f[0].to(device), lay) for f, lay in pairs])
-        second = torch.cat([render(f[1].to(device), lay) for f, lay in pairs])
+        if any(not ((f.ndim == 4 and len(f) == 2) or (repeated and f.ndim == 3)) for f, _ in pairs):
+            raise ValueError("expected a frame pair or a repeated single frame")
+        patches = torch.cat(
+            [render((f if f.ndim == 3 else f[0]).to(self.device), lay) for f, lay in pairs]
+        )
+        second = (
+            patches
+            if repeated
+            else torch.cat([render(f[1].to(self.device), lay) for f, lay in pairs])
+        )
+        return PreparedRead(
+            patches, second, self.tower.geometry(layouts), tuple(layouts), tuple(fixations)
+        )
+
+    def encode_prepared(
+        self,
+        prepared: PreparedRead,
+        *,
+        taps: bool = True,
+        gradient_scope: str = "full",
+        reader_outputs: bool | None = None,
+    ) -> list[Observation]:
+        """Compute fresh features with independent readout and gradient settings."""
+        layouts, fixations = prepared.layouts, prepared.fixations
         blocks = self.tap_blocks if taps else ()
-        geometry = self.tower.geometry(layouts)
-        out = self.tower(patches, geometry, taps=blocks, reader=self.reader_outputs, second=second)
+        read = self.reader_outputs if reader_outputs is None else reader_outputs
+        out = self.tower(
+            prepared.patches,
+            prepared.geometry,
+            taps=blocks,
+            reader=read,
+            second=prepared.second,
+            gradient_scope=gradient_scope,
+        )
         observations, start = [], 0
         for layout, fixation in zip(layouts, fixations, strict=True):
             tokens = slice(start, start + layout.tokens)
@@ -348,6 +412,31 @@ class EmbeddedReader:
             visual_pos_masks=None if deepstack is None else cast(Tensor, visual).to(device)[None],
             deepstack_visual_embeds=deepstack,
         ).last_hidden_state[0]
+
+    def query_hidden_states(
+        self,
+        observations: Sequence[Observation],
+        stamps: Sequence[float],
+        prompt: str,
+        query_token_id: int,
+        *,
+        count: int,
+    ) -> Tensor:
+        """Return final hidden states at reserved query slots, preserving multi-view RoPE."""
+        if len(observations) != len(stamps) or not observations:
+            raise ValueError("need one timestamp per observation")
+        prefix = self.prefix(observations, stamps)
+        suffix = self.suffix_ids(prompt)
+        ids = prefix.ids + suffix
+        rows = [i for i, token in enumerate(ids) if token == query_token_id]
+        if count < 1 or len(rows) != count:
+            raise ValueError(f"expected {count} query tokens, got {len(rows)}")
+        visual = torch.cat([prefix.visual, torch.zeros(len(suffix), dtype=torch.bool)])
+        positions = torch.cat(
+            [prefix.positions, self._text_positions(prefix.next_position, len(suffix))], 1
+        )
+        embeds, deepstack = self._embeddings(ids, visual, observations)
+        return self._language(embeds, positions, visual, deepstack)[rows]
 
     def _head(self, hidden: Tensor, rows: Tensor) -> Tensor:
         """fp32 logits of vocabulary `rows`. The model's bf16 logits are spaced 0.125 apart near

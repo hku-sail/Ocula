@@ -34,15 +34,11 @@ class PredictorAttention(nn.MultiheadAttention):
     def forward(
         self, query: Tensor, key: Tensor, value: Tensor, **kwargs: Any
     ) -> tuple[Tensor, Tensor | None]:
-        converted: dict[int, Tensor] = {}
-        for tensor in (query, key, value):
-            # Preserve identities: standard MHA uses key is value to combine their
-            # projections, and query is key is value for self-attention.
-            if id(tensor) not in converted:
-                converted[id(tensor)] = tensor.transpose(0, 1).contiguous()
-        attended, weights = super().forward(
-            converted[id(query)], converted[id(key)], converted[id(value)], **kwargs
-        )
+        # MHA chooses packed projections by identity, including for non-contiguous inputs.
+        q = query.transpose(0, 1).contiguous()
+        k = q if key is query else key.transpose(0, 1).contiguous()
+        v = q if value is query else k if value is key else value.transpose(0, 1).contiguous()
+        attended, weights = super().forward(q, k, v, **kwargs)
         return attended.transpose(0, 1), weights
 
 
