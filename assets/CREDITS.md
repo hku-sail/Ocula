@@ -12,7 +12,11 @@ Ocula's source code is licensed under [Apache-2.0](../LICENSE). The media files 
 
 ## `assets/robotwin-phone.jpg` — Phone Placement (RoboTwin 2.0)
 
-This frame comes from an Ocula-VLA evaluation in the randomized `place_phone_stand` task in [RoboTwin 2.0](https://arxiv.org/abs/2506.18088). The three views show frame 90 of the same trial. We reconstructed the gaze overlays from the recorded images.
+This frame comes from an Ocula-VLA evaluation in the randomized `place_phone_stand` task in [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html). The three views show frame 90 of the same trial. We reconstructed the gaze overlays from the recorded images.
+
+## `assets/robotwin-gaze.jpg` — Gaze Between Action Plans (RoboTwin 2.0)
+
+Figure 9 shows overhead views from the Ocula-VLA phone placement and block stacking trials in [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html). We reconstructed the gaze points and sampling grids from the recorded replay markers. Consecutive columns are nine actions apart.
 
 ## `assets/demo.mp4` & `assets/demo_manifest.jsonl` — “Picnic & Guitar” (MotionBench)
 

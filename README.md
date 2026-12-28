@@ -29,11 +29,11 @@
 
 ## Overview
 
-Human vision builds a rich understanding of the world as we direct our gaze over time. In **active sparse perception**, a visual encoder uses its own sparse observations to decide where to look next. **Ocula** learns to concentrate samples near the predicted fixation while keeping the whole scene in view under a fixed patch budget.
+Human vision builds a rich understanding of the world by gathering detail as we direct our gaze over time. Visual encoders that process video as uniform dense grids must trade off spatial resolution, sampling frequency, and temporal span. In **active sparse perception**, a visual encoder uses its own sparse observations to decide where to look next. **Ocula** learns to predict the next gaze point. Gaze-guided foveated sampling preserves fine detail near that point and coarse coverage of the full frame under a fixed patch budget.
 
-In **video question answering**, Ocula observes a clip once and reuses the same **question-independent** representation for every query. On Perception Test, it reaches **68.53%** accuracy with `64` patches per frame pair, compared with `69.05%` for a dense grid of `256` patches.
+At matched input-patch and visual-token budgets, Ocula outperforms sparse uniform encoding on **six of eight video QA benchmarks**. On Perception Test, it reaches **68.53%** accuracy compared with `69.05%` for dense uniform encoding, using about `75%` fewer input patches and visual tokens.
 
-In **closed-loop manipulation**, the robot's own actions change what its cameras see next. **Ocula-VLA** applies the same sampling rule to three camera views and updates gaze between action plans. It succeeds in **93.78%** of [10,000 simulated RoboTwin trials](#closed-loop-manipulation-on-robotwin), compared with `87.42%` for StarVLA.
+We further apply Ocula to closed-loop robotic manipulation. Our vision-language-action policy, **Ocula-VLA**, achieves **93.78%** success across [50 simulated tasks on RoboTwin](#closed-loop-manipulation-on-robotwin), compared with `87.42%` for our StarVLA baseline.
 
 ## Method
 
@@ -41,17 +41,7 @@ In **closed-loop manipulation**, the robot's own actions change what its cameras
   <img alt="Ocula closed-loop acquisition pipeline" src="assets/pipeline.gif" width="96%">
 </p>
 
-**Video question answering.** At each step $t$, an observation consists of two temporally ordered frames $I_t = (I_{t,1}, I_{t,2})$. Before encoding, the warp $\mathcal{W}$ maps a regular `64`-patch grid to source coordinates using a boundary-preserving Moser-type density flow under a Cauchy density profile centered at the gaze point $g_t \in [0, 1]^2$, concentrating samples near the gaze while retaining full-frame coverage. A single pass through the LoRA-adapted Qwen3-VL visual encoder (`55.5 GFLOPs`) supplies intermediate features $F_t$ (from ViT blocks 8 and 14) for a `2.72M`-parameter recurrent gaze predictor (`0.9 ms`) to select the next gaze point $g_{t+1}$, while its `2×2`-merged visual outputs $Z_t$ (`16` tokens per pair) accumulate into a question-independent video representation $\mathcal{V}_T$ reused by the frozen language model across queries. Architectural and CUDA Graph runtime details are in [docs/architecture.md](docs/architecture.md).
-
-**Closed-loop manipulation.** We train a separate vision-language-action policy, **Ocula-VLA**, on [RoboTwin 2.0](https://arxiv.org/abs/2506.18088). The overhead camera and two wrist cameras share a Qwen3-VL-4B visual encoder and gaze predictor. Each camera maintains its own gaze history. Only the action branch reads the instruction.
-
-Every `9` actions, each camera samples a new image around the fixation chosen at the previous observation. Every `36` actions, the policy reads the instruction and the three current views (`64` visual tokens per view). An OFT-style action head predicts `50` actions in parallel. The robot executes the first `36`, updating gaze three times before it plans again.
-
-<p align="center">
-  <img alt="RoboTwin phone placement at frame 90. The overhead gaze falls on the stand and the left wrist gaze falls on a nearby shoe." src="assets/robotwin-phone.jpg" width="400">
-</p>
-
-**Following the phone.** The overhead gaze moves from the phone at frame `81` to the stand at frame `90` (shown above). At the same moment, the left wrist camera focuses on a nearby shoe. The robot is still following the plan from frame `72` and replans at frame `108`. The blue rings show fixations reconstructed from the recorded views.
+At each step $t$, an observation consists of two temporally ordered frames $I_t = (I_{t,1}, I_{t,2})$. Before encoding, the warp $\mathcal{W}$ maps a regular `64`-patch grid to source coordinates using a boundary-preserving Moser-type density flow under a Cauchy density profile centered at the gaze point $g_t \in [0, 1]^2$, concentrating samples near the gaze while retaining full-frame coverage. A single pass through the LoRA-adapted Qwen3-VL visual encoder (`55.5 GFLOPs`) supplies intermediate features $F_t$ (from ViT blocks 8 and 14) for a `2.72M`-parameter recurrent gaze predictor (`0.9 ms`) to select the next gaze point $g_{t+1}$, while its `2×2`-merged visual outputs $Z_t$ (`16` tokens per pair) accumulate into a question-independent video representation $\mathcal{V}_T$ reused by the frozen language model across queries. Architectural and CUDA Graph runtime details are in [docs/architecture.md](docs/architecture.md).
 
 ## Install
 
@@ -133,7 +123,7 @@ python -m scripts.demo --model 8B --video assets/demo.mp4 \
 
 ### Robot Manipulation
 
-This example requires a local [policy export](docs/robotics.md#policy-co-training-1125k-steps). The trained policies are unreleased. Call `reset()` once per episode. With the default recipe, each of the three camera inputs below is a `720 × 960 × 3` RGB array (`uint8`) from the simulator.
+This example requires a local [policy export](docs/robotics.md#policy-co-training-1125k-steps). The trained policies are unreleased. Call `reset()` once per episode. With the default recipe, each of the [three camera inputs](assets/robotwin-phone.jpg) is a `720 × 960 × 3` RGB array (`uint8`) from the simulator.
 
 ```python
 import numpy as np
@@ -163,10 +153,10 @@ Each checkpoint repository provides `vision_lora.pt` (Stage-1 rank-32 LoRA on ev
 
 | Policy | Base Backbone | Action Scaling | [RoboTwin Success](#closed-loop-manipulation-on-robotwin) | Weights |
 | --- | --- | --- | ---: | --- |
-| Ocula-VLA | `Qwen/Qwen3-VL-4B-Instruct` | [1st–99th percentiles](configs/robotics/policy_cotrain_q99.yaml) | **93.78%** | Unreleased |
-| Ocula-VLA (min–max) | `Qwen/Qwen3-VL-4B-Instruct` | [Min–max](configs/robotics/policy_cotrain_min_max.yaml) | 92.16% | Unreleased |
+| Ocula-VLA | `Qwen/Qwen3-VL-4B-Instruct` | [Min–max](configs/robotics/policy_cotrain_min_max.yaml) | 92.16% | Unreleased |
+| **Ocula-VLA** | `Qwen/Qwen3-VL-4B-Instruct` | [Percentile (default)](configs/robotics/policy_cotrain_q99.yaml) | **93.78%** | Unreleased |
 
-We train each policy separately and save its action statistics with the export. [Gaze adaptation and policy training](docs/robotics.md) require robot demonstrations and gaze labels. `Ocula-Train` covers video QA only.
+We train the two variants separately. Use the action statistics saved with each policy. [Gaze adaptation and policy training](docs/robotics.md) require robot demonstrations and gaze labels. `Ocula-Train` covers video QA only.
 
 ## Results & Efficiency
 
@@ -240,23 +230,66 @@ Ocula uses **75.5% fewer visual FLOPs** per frame pair than dense encoding and t
 
 ### Closed-Loop Manipulation on RoboTwin
 
-These experiments extend the [video QA preprint](https://arxiv.org/abs/2612.02359v1). We evaluated one `112,500`-step checkpoint per policy on **50 simulated bimanual tasks**, with `100` clean and `100` randomized trials per task. We matched starting seeds across policies and sampled a task instruction whenever the baseline log lacked one.
+**Experimental setup.** We evaluate Ocula on 50 simulated bimanual tasks in [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html). Ocula-VLA uses Qwen3-VL-4B-Instruct with an [OFT](https://roboticsproceedings.org/rss21/p017.html)-style action head. By default, we scale each joint command using its 1st and 99th percentiles. In a separate run, we train Ocula-VLA with the same min–max scaling as our uniform-grid [StarVLA](https://arxiv.org/abs/2604.05014) baseline.
 
-**Success rate (%)** across `10,000` trials per policy. StarVLA uses a uniform sampling grid and an OFT action head. *Buttons* groups the bell and alarm clock tasks. *Other 48* excludes both.
+**Gaze during execution.** The overhead and two wrist cameras share the visual encoder and gaze predictor. Each view maintains its own history of sparse observations. Only the action branch reads the task instruction.
 
-| Policy | All | Clean | Randomized | Buttons | Other 48 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Ocula-VLA** | **93.78** | **93.80** | **93.76** | **100.00** | **93.52** |
-| Ocula-VLA (min–max) | 92.16 | 91.74 | 92.58 | **100.00** | 91.83 |
-| [StarVLA](https://arxiv.org/abs/2604.05014) | 87.42 | 86.70 | 88.14 | 1.00 | 91.02 |
+<p align="center">
+  <img alt="Overhead views at five gaze updates. Gaze shifts from the stand to the phone and back in the top row, and stays near the stack as the gripper moves in the bottom row." src="assets/robotwin-gaze.jpg" width="96%">
+</p>
 
-Ocula-VLA gains **6.36 percentage points** over StarVLA. The two button tasks account for `396` of the `636` net additional successes. On the other 48 tasks, the lead is **2.50 points** with quantile action scaling and **0.81 points** with the same min–max scaling as StarVLA. Visual training and execution schedules also differ, so the comparison cannot isolate the effect of gaze placement.
+**Figure 9. Gaze between action plans.** In the top row, gaze returns to the stand after a shift to the phone. In the bottom row, gaze stays near the stack as the gripper moves. We reconstructed the fixations and sampling grids from markers in the recorded replays.
 
-Results vary by task. On the phone placement task shown above, success rises from `74.0%` with StarVLA to `94.5%` with Ocula-VLA. On opening a microwave, it falls from `81.0%` to `58.0%`.
+Both variants predict `50` actions and execute the first `36`. Gaze updates every `9` actions. The fixation predicted at `t+27` guides sampling at `t+36`, when the policy plans again. All three policies pass `64` visual tokens per view to the language model, or `192` per plan. Ocula-VLA also encodes three views at each intervening update, for `12` images per planning interval. Matching the token budget does not establish equal compute or control latency.
 
-Both methods pass `192` visual tokens to the language model per plan. Ocula-VLA also observes the scene between plans, encoding `12` images per `36` actions. Equal token counts alone do not establish equal compute or control latency.
+**Table 4. RoboTwin success rates (%).** Each policy attempts `100` clean and `100` randomized trials per task (`10,000` trials in total). *Other 48* excludes the bell and alarm clock. Small numbers show each score minus the default Ocula-VLA score in percentage points.
 
-These results come from the original experiments. The full evaluation has yet to be reproduced with this release. For new comparisons, use the same [episode manifest](scripts/tools/robotwin_manifest.py) for both policies as described in the [RoboTwin evaluation guide](docs/robotics.md#robotwin-classic-integration--paired-evaluation).
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2" align="left">Method</th>
+      <th rowspan="2">Action scaling</th>
+      <th colspan="2">LLM visual tokens</th>
+      <th colspan="3">All 50 tasks ↑</th>
+      <th colspan="3">Other 48 tasks ↑</th>
+    </tr>
+    <tr>
+      <th>Per view</th><th>Per plan</th>
+      <th>Clean</th><th>Randomized</th><th>Mean</th>
+      <th>Clean</th><th>Randomized</th><th>Mean</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr align="center">
+      <td align="left">StarVLA</td><td>Min–max</td><td>64</td><td>192</td>
+      <td>86.70<br><sub>−7.10</sub></td><td>88.14<br><sub>−5.62</sub></td><td>87.42<br><sub>−6.36</sub></td>
+      <td>90.29<br><sub>−3.25</sub></td><td>91.75<br><sub>−1.75</sub></td><td>91.02<br><sub>−2.50</sub></td>
+    </tr>
+    <tr align="center">
+      <td align="left">Ocula-VLA</td><td>Min–max</td><td>64</td><td>192</td>
+      <td>91.74<br><sub>−2.06</sub></td><td>92.58<br><sub>−1.18</sub></td><td>92.16<br><sub>−1.62</sub></td>
+      <td>91.40<br><sub>−2.15</sub></td><td>92.27<br><sub>−1.23</sub></td><td>91.83<br><sub>−1.69</sub></td>
+    </tr>
+    <tr align="center">
+      <td align="left"><strong>Ocula-VLA</strong></td><td>Percentile</td><td>64</td><td>192</td>
+      <td><strong>93.80</strong></td><td><strong>93.76</strong></td><td><strong>93.78</strong></td>
+      <td><strong>93.54</strong></td><td><strong>93.50</strong></td><td><strong>93.52</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+**Results.** Ocula-VLA reaches **93.78%** success with percentile scaling and **92.16%** with min–max scaling. These scores exceed StarVLA (`87.42%`) by **6.36** and **4.74** percentage points, respectively.
+
+The default policy outperforms StarVLA on 34 tasks, ties on eight, and trails on eight. On the bell and alarm clock tasks, each Ocula-VLA variant succeeds in all `400` trials, compared with `4` for StarVLA. On the other 48 tasks, the lead over StarVLA narrows to **2.50 points** with percentile scaling and **0.81 points** with min–max scaling. These comparisons evaluate complete policies and cannot isolate the contribution of gaze placement.
+
+These experiments extend the [video QA preprint](https://arxiv.org/abs/2612.02359v1). The table reports the original runs. The full evaluation has yet to be reproduced with this release.
+
+<details>
+<summary><b>Evaluation protocol and reproduction</b></summary>
+
+We evaluated one `112,500`-step checkpoint per policy with matched starting seeds. We reused the baseline instruction when logged and sampled a task instruction otherwise, so wording could differ. For new comparisons, use the same [episode manifest](scripts/tools/robotwin_manifest.py) for both policies as described in the [RoboTwin evaluation guide](docs/robotics.md#robotwin-classic-integration--paired-evaluation).
+
+</details>
 
 ## Documentation
 
@@ -270,7 +303,7 @@ The code and released model weights (`Ocula-Qwen3-VL-8B` and `Ocula-Qwen3-VL-4B`
 
 Ocula builds upon [Qwen3-VL](https://github.com/QwenLM/Qwen3-VL), [PyTorch](https://pytorch.org/), [Hugging Face Transformers](https://github.com/huggingface/transformers), and [PEFT](https://github.com/huggingface/peft). We thank the authors of HRVideoBench, MME-VideoOCR, Perception Test, TOMATO, MotionBench, TempCompass, NExT-QA, Video-MME, LLaVA-Video, ViCaS, and ST-Evidence-Instruct for making their benchmarks and annotations publicly available.
 
-For robot manipulation, we thank the authors of [RoboTwin 2.0](https://arxiv.org/abs/2506.18088), [StarVLA](https://arxiv.org/abs/2604.05014), and [OpenVLA-OFT](https://roboticsproceedings.org/rss21/p017.html).
+For robot manipulation, we thank the authors of [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html), [StarVLA](https://arxiv.org/abs/2604.05014), and [OpenVLA-OFT](https://roboticsproceedings.org/rss21/p017.html).
 
 ## Citation
 
