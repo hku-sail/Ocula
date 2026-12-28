@@ -139,9 +139,7 @@ This example requires a local [policy export](docs/robotics.md#policy-co-trainin
 import numpy as np
 from ocula_vla import OculaVLAPolicy
 
-policy = OculaVLAPolicy.from_pretrained(
-    "runs/q99/policy", device="cuda:0", local_files_only=True
-)
+policy = OculaVLAPolicy.from_pretrained("runs/q99/policy", device="cuda:0", local_files_only=True)
 policy.reset("Lift the pot.")
 
 images = np.stack([cam_high, cam_left_wrist, cam_right_wrist])  # Overhead, left wrist, right wrist
