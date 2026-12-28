@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -481,6 +482,66 @@ def test_single_episode_aliases(tmp_path):
     (record,) = normalize(historical(path))
     assert record["protocol"] == "plain" and record["source_hw"] == [720, 960]
     assert record["gaze_update_actions"] is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(episode=1),
+        dict(episode=False),
+        dict(source_resolution=[480, 640]),
+        dict(observation_protocol="other"),
+        dict(instruction_protocol="baseline_native_rng"),
+        dict(replacement_seed=True),
+    ],
+)
+def test_reject_conflicting_evidence_at_all_entry_points(tmp_path, plan, change):
+    from scripts.tools.robotwin_manifest import normalize
+
+    left = [result(row, True) for row in plan.values()]
+    bad = dict(left[0], **change)
+    path = tmp_path / "conflict.jsonl"
+    journal(path, [bad])
+    with pytest.raises(ValueError):
+        manifest(path, CONFIG, subset=True)
+    with pytest.raises(ValueError):
+        list(normalize([bad]))
+    with pytest.raises(ValueError):
+        compare(plan, left, [bad, *left[1:]], CONFIG)
+
+
+@pytest.mark.parametrize(
+    ("alias", "value", "field", "conflict"),
+    [
+        ("source_resolution", [480, 640], "source_hw", [720, 960]),
+        ("observation_protocol", "plain", "protocol", "other"),
+    ],
+)
+def test_historical_metadata_respects_aliases(tmp_path, monkeypatch, alias, value, field, conflict):
+    from scripts.tools.robotwin_manifest import main
+
+    raw, meta, out = (tmp_path / name for name in ("run.json", "meta.json", "out.jsonl"))
+    raw.write_text(json.dumps({alias: value, "episodes": [sample(0)]}))
+    monkeypatch.setattr(
+        sys, "argv", ["manifest", str(raw), "--metadata", str(meta), "--out", str(out)]
+    )
+    meta.write_text(json.dumps({field: conflict}))
+    with pytest.raises(ValueError, match=field):
+        main()
+    assert not out.exists()
+    meta.write_text(json.dumps({field: value}))
+    main()
+    assert next(rows(out))[field] == value
+
+
+def test_episode_cannot_override_recorded_replacement(tmp_path):
+    from scripts.tools.robotwin_manifest import historical, normalize
+
+    path = tmp_path / "run.json"
+    episode = dict(sample(0), replacement_seed=False)
+    path.write_text(json.dumps(dict(replacement_seed=True, episodes=[episode])))
+    with pytest.raises(ValueError, match="replacement_seed"):
+        list(normalize(historical(path)))
 
 
 def test_hangup_stops_and_restores(tmp_path, monkeypatch):

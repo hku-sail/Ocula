@@ -54,7 +54,7 @@ pip install -r requirements.txt
 pip install -e .
 ```
 
-For manifest builders, tests, and optional W&B logging: `pip install -e ".[dev,data,wandb]"`.
+For manifest builders and the full test suite, install `pip install -e ".[dev,data,vla]"`. For optional W&B logging, add the `wandb` extra.
 
 Install from this checkout in editable mode, as above: the CLI entry points (`python -m scripts.<name>`) and the YAML files under `configs/` are used from the repository root.
 
@@ -230,9 +230,9 @@ Ocula uses **75.5% fewer visual FLOPs** per frame pair than dense encoding and t
 
 ### Closed-Loop Manipulation on RoboTwin
 
-We evaluate Ocula-VLA on 50 simulated bimanual tasks in [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html). The policy uses Qwen3-VL-4B-Instruct with an [OFT](https://roboticsproceedings.org/rss21/p017.html)-style action head. It updates gaze independently in each of three views every `9` actions and replans every `36` actions. All policies pass `192` visual tokens per plan to the language model. Ocula-VLA also encodes images between plans.
+We extend Ocula to closed-loop manipulation on 50 simulated bimanual tasks in [RoboTwin 2.0](https://proceedings.mlr.press/v306/chen26j.html). **Ocula-VLA** combines Qwen3-VL-4B-Instruct with an [OFT](https://roboticsproceedings.org/rss21/p017.html)-style action head. It encodes three camera views to update gaze every `9` actions and replans every `36` actions, passing `192` visual tokens per plan to the language model.
 
-By default, we scale each joint command using its 1st and 99th percentiles. We also train a variant with the same min–max scaling as [StarVLA](https://arxiv.org/abs/2604.05014).
+We train two variants using percentile scaling (1st and 99th percentiles, default) and the same min–max scaling as our [StarVLA](https://arxiv.org/abs/2604.05014) baseline.
 
 **Table 4. RoboTwin success rates (%).** Each policy attempts `100` clean and `100` randomized trials per task (`10,000` trials in total). *Other 48* excludes the bell and alarm clock. Small numbers show each score minus the default Ocula-VLA score in percentage points.
 
@@ -270,9 +270,9 @@ By default, we scale each joint command using its 1st and 99th percentiles. We a
   </tbody>
 </table>
 
-Ocula-VLA outperforms StarVLA by **6.36** percentage points with percentile scaling and **4.74** points with min–max scaling. Excluding the bell and alarm clock tasks reduces these gains to **2.50** and **0.81** points, respectively.
+Ocula-VLA achieves **93.78%** success with percentile scaling and **92.16%** with min–max scaling, improving over StarVLA by **6.36** and **4.74** percentage points, respectively. On the other 48 tasks, the gains are **2.50** and **0.81** points.
 
-We compared complete policies with matched starting seeds. Instructions could differ, and the comparison does not isolate the effect of gaze placement. These runs extend the [video QA preprint](https://arxiv.org/abs/2612.02359v1) and have yet to be reproduced with this release. See the [RoboTwin evaluation guide](docs/robotics.md#robotwin-classic-integration--paired-evaluation).
+See [Robotics & Ocula-VLA](docs/robotics.md) for training and evaluation.
 
 ## Documentation
 

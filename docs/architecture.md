@@ -88,7 +88,7 @@ Training proceeds in two sequential stages with the language model frozen throug
 The tests run offline on the CPU: `tests/conftest.py` builds a randomly initialized tiny Qwen3-VL around the real `Qwen3-VL-8B-Instruct` processor files, so no model weights are needed. Fetch those files once, then run the lint and test commands of [CI](../.github/workflows/ci.yml):
 
 ```bash
-pip install -e ".[dev,data]"
+python -m pip install -e ".[dev,data,vla]"
 hf download Qwen/Qwen3-VL-8B-Instruct \
   config.json generation_config.json chat_template.json preprocessor_config.json \
   video_preprocessor_config.json tokenizer_config.json tokenizer.json merges.txt vocab.json \

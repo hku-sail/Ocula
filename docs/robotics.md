@@ -199,6 +199,12 @@ process umask.
 
 ## RoboTwin Classic Integration & Paired Evaluation
 
+For [Table 4](../README.md#closed-loop-manipulation-on-robotwin), we evaluated one
+checkpoint per policy at 112,500 steps with matched initial seeds. We reused the
+baseline instruction when logged and otherwise sampled an instruction for that
+task, so wording could differ. For new paired runs, use the same five-field
+manifest for both policies to fix the instruction as well as the seed.
+
 Pin RoboTwin Classic `stable_2.0` at `13c3c47` or the classic revision `c3ddfa8`.
 Check for `script/eval_policy.py`. Install simulator dependencies in the existing
 RoboTwin/SAPIEN environment. Set absolute paths for both interpreters and roots.

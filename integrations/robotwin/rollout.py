@@ -14,6 +14,11 @@ from . import protocol as wire
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "configs/robotics/eval_robotwin.yaml"
 KEY = ("task", "split", "episode_id", "seed", "instruction")
+FIELD_ALIASES = {
+    "episode_id": "episode",
+    "source_hw": "source_resolution",
+    "protocol": "observation_protocol",
+}
 CONTROLS = {
     "topp": "topp_variable_duration_action_boundary_v1",
     "fixed": "fixed15hz_physics250_floor_v1",
@@ -74,6 +79,11 @@ def rows(path):
 
 
 def key(row):
+    if row.get("replacement_seed") or row.get("instruction_protocol") == "baseline_native_rng":
+        raise ValueError("marked non-baseline replacement seed or instruction")
+    for field, alias in FIELD_ALIASES.items():
+        if row.get(field) is not None and row.get(alias) is not None:
+            wire.require_equal(row[field], row[alias], f"{field} and {alias}")
     task = wire.text(row.get("task"), "task")
     if not task.isidentifier() or row.get("split") not in ("clean", "random"):
         raise ValueError("invalid task or split")
@@ -89,8 +99,6 @@ def manifest(path, config, *, subset=False, tasks=None):
     expected = {}
     seeds = set()
     for row in rows(path):
-        if row.get("replacement_seed"):
-            raise ValueError("manifest includes a replacement seed")
         task, split, episode, seed, _ = key(row)
         slot = task, split, episode
         if slot in expected or (task, split, seed) in seeds:
@@ -174,11 +182,7 @@ def validate_records(
         slot = identity[:3]
         if slot in checked:
             raise ValueError(f"duplicate result at {slot}")
-        if (
-            slot not in expected
-            or identity != key(expected[slot])
-            or record.get("replacement_seed")
-        ):
+        if slot not in expected or identity != key(expected[slot]):
             raise ValueError(f"unexpected episode, seed or instruction at {slot}")
         rejected = record.get("expert_rejected", False)
         if (
