@@ -10,6 +10,10 @@ Ocula's source code is licensed under [Apache-2.0](../LICENSE). The media files 
 
 `assets/pipeline.gif` (`1440 × 792`, `10 fps`, `192` frames) is rendered from the interactive acquisition-loop diagram (`#loop-diagram-card`) on the [Ocula project page](https://ocula-asp.github.io/), using frames from the same `horsejump-high` sequence of **DAVIS 2016** (CC BY-NC 4.0) strictly for noncommercial academic illustration.
 
+## `assets/robotwin-phone.jpg` — Phone Placement (RoboTwin 2.0)
+
+This frame comes from an Ocula-VLA evaluation in the randomized `place_phone_stand` task in [RoboTwin 2.0](https://arxiv.org/abs/2506.18088). The three views show frame 90 of the same trial. We reconstructed the gaze overlays from the recorded images.
+
 ## `assets/demo.mp4` & `assets/demo_manifest.jsonl` — “Picnic & Guitar” (MotionBench)
 
 “Picnic & Guitar” is the Ocula demo title for MotionBench's `self-collected/jTghLjwGEJiInQAk.mp4`, used by the `OculaPipeline` and `scripts/demo.py` CLI examples in the README. The action-order question and its four choices in `demo_manifest.jsonl` come from annotation `jTghLjwGEJiInQAk_1`. Wenyi Hong and colleagues release MotionBench under **CC BY-NC-SA 4.0**. [Project repository](https://github.com/zai-org/MotionBench) · [Paper](https://arxiv.org/abs/2501.02955) · [Dataset card](https://huggingface.co/datasets/zai-org/MotionBench) · [License (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
