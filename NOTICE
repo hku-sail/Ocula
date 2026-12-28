@@ -32,4 +32,17 @@ upstream distributions and not vendored in this repository):
   - PyAV (BSD-3-Clause License; links against FFmpeg libraries)
   - PyYAML (MIT License)
 
+The optional robotics dependencies include Safetensors and PyArrow (Apache
+License, Version 2.0) and websockets (BSD-3-Clause License).
+
 Demo media attribution and reuse terms are in assets/CREDITS.md.
+
+Ocula-VLA action head
+---------------------
+ocula_vla/model/action_head.py adapts the residual action head from OpenVLA-OFT
+(https://github.com/moojink/openvla-oft, prismatic/models/action_heads.py)
+via StarVLA (https://github.com/starVLA/starVLA, MLP_ActionHeader.py).
+Copyright (c) 2025 Moo Jin Kim, Chelsea Finn, Percy Liang
+Copyright 2025 starVLA community and StarVLA Team. Original implementation
+by Jinhui Ye, HKUST. The MIT license and upstream notices are retained
+in the source file.

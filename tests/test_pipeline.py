@@ -662,3 +662,24 @@ def test_open_ended_cached_generation_matches_full_visual_recompute_and_eos(tiny
     )
     assert ids_after == first_ids
     assert text_after == reader.tokenizer.decode(first_ids, skip_special_tokens=True)
+
+
+@pytest.mark.parametrize(
+    ("unit", "pair"),
+    [
+        ("repeated_single_frame_v1", "copy_first"),
+        ("repeated_single_frame_v1", "native"),
+        ("native_pair_shared_gaze_mean_difference_v1", "copy_first"),
+    ],
+)
+def test_video_rejects_robot_pair(tmp_path, tiny_qwen, monkeypatch, unit, pair):
+    package = _make_tiny_package(tmp_path, tiny_qwen, tag="robot")
+    path = package["pred_path"]
+    checkpoint = torch.load(path, weights_only=True)
+    checkpoint["contract"]["encoder"].update(observation_unit=unit, pair_input=pair)
+    atomic_save(checkpoint, path)
+    monkeypatch.setattr(pl, "load_qwen3", _tiny_loader(tiny_qwen, []))
+    with pytest.raises(ValueError, match="native frame pairs"):
+        OculaPipeline.from_pretrained(
+            package["pkg_dir"], base_model=package["base_dir"], device="cpu"
+        )

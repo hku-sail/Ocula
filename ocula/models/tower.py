@@ -107,7 +107,15 @@ class FoveatedTower(nn.Module):
 
     _visual: Qwen3VLVisionModel
 
-    def __init__(self, visual: Qwen3VLVisionModel) -> None:
+    def __init__(
+        self,
+        visual: Qwen3VLVisionModel,
+        *,
+        live_stem: bool = False,
+        checkpointing: bool = False,
+        gaze_checkpointing: bool | None = None,
+        gaze_blocks: Sequence[int] = tuple(range(9, 15)),
+    ) -> None:
         super().__init__()
         object.__setattr__(self, "_visual", visual)  # owned by the model, not by this module
         hidden = visual.config.hidden_size
@@ -122,7 +130,10 @@ class FoveatedTower(nn.Module):
         slices = weight.permute(2, 0, 1, 3, 4).reshape(2, hidden, -1).clone()
         self.register_buffer("stem_slices", slices, persistent=False)
         self.side = round(visual.pos_embed.weight.shape[0] ** 0.5)
-        self.checkpointing = False
+        self.checkpointing = checkpointing
+        self.gaze_checkpointing = gaze_checkpointing
+        self.live_stem = live_stem
+        self.gaze_blocks = frozenset(gaze_blocks)
 
     @property
     def visual(self) -> Qwen3VLVisionModel:
@@ -141,7 +152,8 @@ class FoveatedTower(nn.Module):
 
     def positions(self, geometry: TowerGeometry) -> Tensor:
         """APE interpolated from the original table at the lattice centres."""
-        return torch.sparse.mm(geometry.ape, self.visual.pos_embed.weight.float())
+        with torch.autocast(geometry.ape.device.type, enabled=False):
+            return torch.sparse.mm(geometry.ape, self.visual.pos_embed.weight.float())
 
     def rotary(self, geometry: TowerGeometry) -> tuple[Tensor, Tensor]:
         """cos and sin of Qwen's [row | col] phases (duplicated) at the lattice centres."""
@@ -168,22 +180,52 @@ class FoveatedTower(nn.Module):
         taps: Sequence[int] = (),
         reader: bool = True,
         second: Tensor,
+        gradient_scope: str = "full",
     ) -> TowerOutput:
         """Read normalized patches in geometry order; each patch is the first frame of a native
         pair whose second frame's patch is at the same place in `second`. With reader=False, run
         only the blocks up to the deepest tap and skip the mergers."""
+        if gradient_scope not in ("full", "gaze"):
+            raise ValueError("invalid vision gradient scope")
+        gaze_only = gradient_scope == "gaze"
         visual = self.visual
         requested = tuple(taps)
         depth = len(visual.blocks) if reader else max(requested) + 1
-        first, last = patches.flatten(1).float(), second.flatten(1).float()
-        stem = self.stem((first + last) * 0.5) + F.linear(
-            (last - first) * 0.5, self.stem_slices[1] - self.stem_slices[0]
-        )
-        positions = self.positions(geometry)
-        hidden = stem + positions
+        with torch.autocast(geometry.ape.device.type, enabled=False):
+            first, last = patches.flatten(1).float(), second.flatten(1).float()
+            if self.live_stem:
+                weight, bias = visual.patch_embed.proj.weight, visual.patch_embed.proj.bias
+                if gaze_only:
+                    weight, bias = weight.detach(), None if bias is None else bias.detach()
+                # Same foveated patches, using live Qwen temporal kernels. Repeated
+                # inputs need one projection; gradients reach both temporal slices.
+                if patches is second:
+                    stem = F.linear(
+                        first,
+                        weight.float().sum(2).flatten(1),
+                        None if bias is None else bias.float(),
+                    )
+                else:
+                    stem = F.linear(
+                        first,
+                        weight[:, :, 0].float().flatten(1),
+                        None if bias is None else bias.float(),
+                    )
+                    stem = stem + F.linear(last, weight[:, :, 1].float().flatten(1))
+            else:
+                stem = self.stem((first + last) * 0.5) + F.linear(
+                    (last - first) * 0.5, self.stem_slices[1] - self.stem_slices[0]
+                )
+            positions = self.positions(geometry)
+            if gaze_only:
+                positions = positions.detach()
+            hidden = stem + positions
         hidden = hidden.to(visual.patch_embed.proj.weight.dtype)
         position_embeddings = self.rotary(geometry)
         deepstack_index = {layer: k for k, layer in enumerate(visual.deepstack_visual_indexes)}
+        recompute = self.checkpointing
+        if gaze_only and self.gaze_checkpointing is not None:
+            recompute = self.gaze_checkpointing
         wanted = set(requested)
         captured, deepstack = {}, []
         for index, block in enumerate(visual.blocks):
@@ -191,12 +233,29 @@ class FoveatedTower(nn.Module):
                 break
 
             # Bind each block for activation-checkpoint recomputation.
-            def run_block(h, *, active_block=block):
+            def run_block(h, *, active_block=block, active_index=index):
+                if gaze_only and torch.is_grad_enabled():
+                    # Keep gradients through the input, but only train selected adapters.
+                    params = {
+                        name: p
+                        if active_index in self.gaze_blocks and "lora_" in name
+                        else p.detach()
+                        for name, p in active_block.named_parameters()
+                    }
+                    return torch.func.functional_call(
+                        active_block,
+                        params,
+                        (h,),
+                        {
+                            "cu_seqlens": geometry.cu_seqlens,
+                            "position_embeddings": position_embeddings,
+                        },
+                    )
                 return active_block(
                     h, cu_seqlens=geometry.cu_seqlens, position_embeddings=position_embeddings
                 )
 
-            if self.checkpointing and torch.is_grad_enabled():
+            if recompute and torch.is_grad_enabled():
                 hidden = cast(
                     Tensor,
                     checkpoint(

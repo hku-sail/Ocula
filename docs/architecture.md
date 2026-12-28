@@ -1,5 +1,7 @@
 # Architecture
 
+For three-view acquisition and the action head, see [Robotics](robotics.md).
+
 Ocula implements active sparse perception around Qwen3-VL (`8B` and `4B`): a boundary-preserving foveated warp resamples each frame pair around the current gaze point before encoding, a single visual-tower pass produces both gaze-prediction features and language-model visual tokens, and a lightweight recurrent network predicts the next gaze point independently of downstream questions.
 
 ---
@@ -86,7 +88,7 @@ Training proceeds in two sequential stages with the language model frozen throug
 The tests run offline on the CPU: `tests/conftest.py` builds a randomly initialized tiny Qwen3-VL around the real `Qwen3-VL-8B-Instruct` processor files, so no model weights are needed. Fetch those files once, then run the lint and test commands of [CI](../.github/workflows/ci.yml):
 
 ```bash
-pip install -e ".[dev,data]"
+python -m pip install -e ".[dev,data,vla]"
 hf download Qwen/Qwen3-VL-8B-Instruct \
   config.json generation_config.json chat_template.json preprocessor_config.json \
   video_preprocessor_config.json tokenizer_config.json tokenizer.json merges.txt vocab.json \

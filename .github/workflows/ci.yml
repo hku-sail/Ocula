@@ -27,6 +27,7 @@ jobs:
       TOKENIZERS_PARALLELISM: "false"
       PYTHONDONTWRITEBYTECODE: "1"
       RECIPE_GOLDEN_RECORD: "0"
+      CUDA_VISIBLE_DEVICES: ""
 
     steps:
       - name: Checkout repository
@@ -43,7 +44,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --index-url https://download.pytorch.org/whl/cpu \
             torch==2.8.0 torchvision==0.23.0
-          python -m pip install -e ".[dev,data]"
+          python -m pip install -e ".[dev,data,vla]" -r "integrations/robotwin/requirements-sim.txt"
 
       - name: Cache Qwen3-VL-8B-Instruct processor files
         id: processor-cache

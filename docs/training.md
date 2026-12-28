@@ -1,5 +1,7 @@
 # Two-Stage Training Guide
 
+For gaze adaptation and policy co-training, see [Robotics](robotics.md).
+
 Ocula trains the visual encoder and recurrent gaze predictor in two sequential stages while keeping the Qwen3-VL language model frozen throughout:
 
 1. **Stage 1 — Visual LoRA Reader (`scripts/train_reader.py`)**: adapts every Qwen3-VL visual block (27 on `8B`, 24 on `4B`) and the DeepStack mergers to foveated inputs using rank-32 LoRA (`lora_alpha = 64`, giving a scale of 2) and multiple-choice video QA at $\alpha \in \{0.43, 0.60\}$.
